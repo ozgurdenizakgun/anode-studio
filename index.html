@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101216">
+  <meta name="description" content="Anode Studio: tarayıcıda hafif bir groovebox. 3 Anode wavetable synth kanalı (WebAssembly), 6 prosedürel davul kanalı, piano roll, mixer, song modu ve .wav export.">
+  <title>Anode Studio · tarayıcıda groovebox</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101216'/%3E%3Crect x='6' y='8' width='5' height='5' rx='1' fill='%23FF7A2F'/%3E%3Crect x='13.5' y='8' width='5' height='5' rx='1' fill='%232A303A'/%3E%3Crect x='21' y='8' width='5' height='5' rx='1' fill='%23FF7A2F'/%3E%3Crect x='6' y='19' width='5' height='5' rx='1' fill='%2338BDF8'/%3E%3Crect x='13.5' y='19' width='5' height='5' rx='1' fill='%2338BDF8'/%3E%3Crect x='21' y='19' width='5' height='5' rx='1' fill='%232A303A'/%3E%3C/svg%3E">
+</head>
+<body class="studio-page">
+  <div id="overlay">
+    <div class="start-card">
+      <h1>ANODE<span class="studio-word">STUDIO</span></h1>
+      <p class="tagline">3 Anode synth · 6 prosedürel davul · piano roll · mixer · song modu</p>
+      <button id="start" type="button">Stüdyoyu Başlat</button>
+      <div id="progress" aria-hidden="true"><div></div></div>
+      <p id="start-status" role="status">Tarayıcılar sesi ancak bir tıklamadan sonra açar.</p>
+      <p class="fineprint">Kulaklık veya hoparlör sesini kısık başlatın. <a href="https://ozgurdenizakgun.github.io/anode/">Tek synth sürümü</a></p>
+    </div>
+  </div>
+
+  <div id="studio" hidden>
+    <header id="transport" class="transport"></header>
+    <p id="error" role="alert"></p>
+    <section id="rack" class="panel rack" aria-label="Channel Rack"></section>
+    <section class="panel lower">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="roll" aria-selected="true">Piano Roll</button>
+        <button type="button" role="tab" data-tab="synth" aria-selected="false">Synth</button>
+        <button type="button" role="tab" data-tab="mixer" aria-selected="false">Mixer</button>
+        <button type="button" role="tab" data-tab="song" aria-selected="false">Pattern / Song</button>
+        <span id="tab-channel" class="tab-channel"></span>
+      </div>
+      <div id="tab-roll" class="tab-body"></div>
+      <div id="tab-synth" class="tab-body" hidden></div>
+      <div id="tab-mixer" class="tab-body" hidden></div>
+      <div id="tab-song" class="tab-body" hidden></div>
+    </section>
+    <footer>
+      <p>Klavye: <kbd>A</kbd>–<kbd>K</kbd> beyaz, <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> siyah tuşlar seçili Anode kanalını çalar, <kbd>Z</kbd>/<kbd>X</kbd> oktav, <kbd>Space</kbd> Play/Stop.</p>
+      <p>Thermion modelleri gerçek cihaz ölçümüyle kalibre edilmemiştir. Lisans: AGPLv3. · <a href="https://ozgurdenizakgun.github.io/anode/">Anode tek synth</a> · <a href="https://github.com/ozgurdenizakgun/anode-studio">Kaynak kod</a></p>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

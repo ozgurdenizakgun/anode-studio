@@ -1,0 +1,95 @@
+# Anode Studio on GitHub Pages: dsp/studio_wasm.cpp compiled with Anode's DSP sources from the
+# anode/ submodule (dsp/build.sh), the Vite page, published from dist/.
+# Single-threaded, no SharedArrayBuffer, relative paths only: no COOP/COEP headers needed, works
+# under https://<user>.github.io/anode-studio/.
+
+name: deploy-pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push replaces a queued one, a running one is allowed to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Same Emscripten release as the local build (Homebrew emcc 7.0.5; emsdk tag 7.0.5).
+  EMSCRIPTEN_VERSION: 7.0.5
+  NODE_VERSION: 22
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout (with the anode submodule)
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Check sources used by the build
+        run: |
+          git -C anode log --oneline -1
+          for f in anode/src/dsp/ParamSpec.h anode/src/dsp/SynthEngine.h anode/src/plugin/Presets.h anode/web/dsp/anode_wasm.cpp anode/web/src/ui/controls.ts anode/web/src/style.css dsp/studio_wasm.cpp dsp/build.sh index.html package-lock.json; do
+            test -f "$f" || { echo "missing: $f"; exit 1; }
+          done
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Set up Emscripten ${{ env.EMSCRIPTEN_VERSION }}
+        uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: ${{ env.EMSCRIPTEN_VERSION }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build studio.wasm (and anode.wasm for the check)
+        run: npm run wasm
+
+      - name: Check (studio.wasm vs anode.wasm on all presets, memory.grow, CPU)
+        run: node dsp/bench-studio.mjs --json studio-bench.json
+
+      - name: Fail if Studio channels differ from the single engine
+        run: node -e "const r=require('./studio-bench.json'); if(r.equivalence.maxAbsDiff!==0){console.error('studio.wasm differs from anode.wasm:',r.equivalence);process.exit(1)} console.log('bit-identical on',r.equivalence.presets,'presets; memory.grow events:',r.growthsTotal)"
+
+      - name: Type-check and build the page (dist/)
+        run: npm run build
+
+      - name: List dist/
+        run: |
+          find dist -type f -exec ls -l {} \; | awk '{print $5, $9}'
+          for f in index.html studio.wasm; do test -f "dist/$f" || { echo "missing in dist: $f"; exit 1; }; done
+          test ! -e dist/anode.wasm || { echo "anode.wasm must not be published"; exit 1; }
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

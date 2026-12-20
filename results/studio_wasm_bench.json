@@ -1,0 +1,76 @@
+{
+  "node": "v22.24.0",
+  "arch": "arm64",
+  "budgetMs": 2.6666666666666665,
+  "wasmBytes": 151835,
+  "wasmGzipBytes": 65600,
+  "memoryInitial": 125829120,
+  "tablesMs": 245.39475,
+  "memoryAfterTables": 125829120,
+  "growthsAfterTables": 0,
+  "heapEndAfterTables": 42782672,
+  "singleHeapEnd": 42330864,
+  "equivalence": {
+    "presets": 57,
+    "maxAbsDiff": 0,
+    "worstPreset": ""
+  },
+  "offsetTest": {
+    "requested": 77,
+    "firstNonZero": 82,
+    "latencySamples": 6
+  },
+  "cpu": {
+    "1x": {
+      "mean": 0.307465949999981,
+      "p99": 0.35066599999845494,
+      "max": 0.38016699999934644,
+      "voices": [
+        1,
+        6,
+        4
+      ]
+    },
+    "4x": {
+      "mean": 0.9262116453333462,
+      "p99": 0.996833000001061,
+      "max": 1.1301669999993464,
+      "voices": [
+        1,
+        6,
+        4
+      ]
+    },
+    "8x": {
+      "mean": 1.6875234466666613,
+      "p99": 1.800374999998894,
+      "max": 1.9839580000007118,
+      "voices": [
+        1,
+        6,
+        4
+      ]
+    }
+  },
+  "silence": {
+    "asleep": [
+      1,
+      1,
+      1
+    ],
+    "sleeping": {
+      "mean": 0.000046727333312446716,
+      "p99": 0.00008399999933317304,
+      "max": 0.0006250000005820766
+    },
+    "awakeSilent": {
+      "mean": 0.35688219133330856,
+      "p99": 0.40479100000084145,
+      "max": 0.49220900000364054
+    },
+    "subnormalsSleeping": 3,
+    "subnormalsAwake": 15
+  },
+  "growthsTotal": 0,
+  "memoryFinal": 125829120
+}
