@@ -1,11 +1,14 @@
-// Top transport bar: logo (+ link back to the single synth), Play / Stop, Pattern / Song, BPM,
-// Swing, bar.step position, master peak meter, worklet load, Export WAV (16 / 24 bit), Save /
-// Load JSON, starter projects and Panic.
+// Top transport bar: logo (+ link back to the single synth), Play / Stop, Record, metronome,
+// Pattern / Song, BPM, Swing, position, master peak meter, worklet load, Undo / Redo, project name,
+// Export (WAV 16 / 24 bit, stems, MIDI), Save / Load JSON, starter projects, language and Panic.
 
-import { renderProject } from '../audio/export';
+import { L, langButton } from '../../anode/web/src/ui/i18n';
+import { renderProject, renderStems, type ExportInput } from '../audio/export';
 import { prefetchStudioWasm } from '../audio/engine';
 import { analyserPeak } from '../audio/mixer';
-import { STARTERS, cleanProject, type Project } from '../project';
+import { zip } from '../audio/zip';
+import { midiFile } from '../midifile';
+import { STARTERS, cleanProject, emptyProject, type Project } from '../project';
 import { App, button, el, type View } from './app';
 
 export class Transport implements View {
@@ -23,6 +26,12 @@ export class Transport implements View {
   private held = 0;
   onProjectLoaded: ((p: Project) => Promise<void>) | null = null;
   onError: ((m: string) => void) | null = null;
+  onUndo: ((redo: boolean) => void) | null = null;
+  onRecord: ((on: boolean) => void) | null = null;
+  private readonly undoBtn: HTMLButtonElement;
+  private readonly redoBtn: HTMLButtonElement;
+  private readonly recBtn: HTMLButtonElement;
+  private readonly name: HTMLInputElement;
 
   constructor(app: App, root: HTMLElement) {
     this.app = app;
@@ -30,51 +39,67 @@ export class Transport implements View {
     const logo = el('div', { class: 'logo' }, el('strong'), el('a', { href: 'https://ozgurdenizakgun.github.io/anode/', text: '← Single Synth' }));
     (logo.firstChild as HTMLElement).innerHTML = 'ANODE <em>STUDIO</em>';
     this.playBtn = button('▶ Play', () => this.toggle(), { class: 'play-btn', title: 'Play / Stop (Space)' });
+    this.recBtn = button('● Rec', () => this.record(this.recBtn.getAttribute('aria-pressed') !== 'true'), { class: 'rec-btn', 'aria-pressed': 'false', title: L('Canlı kayıt: çaldığın notalar 16\'lıklara oturtularak patterne yazılır (R)', 'Live recording: the notes you play go into the pattern, quantised to 16ths (R)') });
+    const metro = button('♩', () => { const on = !app.engine.metronome; app.engine.metronome = on; metro.setAttribute('aria-pressed', String(on)); }, { class: 'metro-btn', 'aria-pressed': 'false', title: L('Metronom (dışa aktarılmaz)', 'Metronome (never exported)'), 'aria-label': L('Metronom', 'Metronome') });
+    this.undoBtn = button('↶', () => this.onUndo?.(false), { title: L('Geri al (Ctrl/⌘ Z)', 'Undo (Ctrl/⌘ Z)'), 'aria-label': L('Geri al', 'Undo') });
+    this.redoBtn = button('↷', () => this.onUndo?.(true), { title: L('Yinele (Ctrl/⌘ Shift Z)', 'Redo (Ctrl/⌘ Shift Z)'), 'aria-label': L('Yinele', 'Redo') });
+    this.name = el('input', { type: 'text', class: 'project-name', maxlength: '80', 'aria-label': L('Proje adı', 'Project name') });
+    this.name.addEventListener('change', () => { p().name = this.name.value.trim() || L('Yeni proje', 'New project'); app.changed(); });
     this.modeBtns = (['pattern', 'song'] as const).map((m) => button(m === 'pattern' ? 'Pattern' : 'Song', () => { p().mode = m; app.changed(); }, { class: 'mode-btn' }));
     this.bpm = el('input', { type: 'number', min: '60', max: '180', step: '1', 'aria-label': 'BPM' });
     this.bpm.addEventListener('change', () => { const v = Math.round(Number(this.bpm.value)); p().bpm = Math.min(180, Math.max(60, Number.isFinite(v) ? v : 120)); this.bpm.value = String(p().bpm); app.changed(); });
     this.swing = el('input', { type: 'range', min: '50', max: '70', step: '1', 'aria-label': 'Swing' });
     this.swingOut = el('output');
     this.swing.addEventListener('input', () => { p().swing = Number(this.swing.value); this.swingOut.textContent = `${p().swing}%`; app.changed(false); });
-    this.pos = el('span', { class: 'pos', text: '1.1' , title: 'Bar.Adım (Song modunda yuva)' });
+    this.pos = el('span', { class: 'pos', text: '1.1' , title: L('Bar.Vuruş.Adım (Song modunda yuva)', 'Bar.Beat.Step (and slot in Song mode)') });
     this.meter = el('canvas', { class: 'meter-h', width: '180', height: '24', title: 'Master peak' });
-    this.load = el('span', { class: 'load', title: 'AudioWorklet blok süresi / blok bütçesi (yaklaşık; tarayıcı zamanlayıcı çözünürlüğüne bağlı)' });
+    this.load = el('span', { class: 'load', title: L('AudioWorklet blok süresi / blok bütçesi (yaklaşık; tarayıcı zamanlayıcı çözünürlüğüne bağlı)', 'AudioWorklet block time / block budget (approximate; depends on the browser\'s timer resolution)') });
 
-    const bits = el('select', { 'aria-label': 'WAV bit derinliği' });
-    bits.append(new Option('16-bit', '16'), new Option('24-bit', '24'));
-    const exportBtn = button('Export WAV', () => void this.export(exportBtn, Number(bits.value) as 16 | 24));
-    const save = button('Save JSON', () => this.saveJson());
+    const format = el('select', { 'aria-label': L('Dışa aktarma biçimi', 'Export format') });
+    format.append(new Option('WAV 16-bit', '16'), new Option('WAV 24-bit', '24'), new Option(L('Kanallar ayrı (ZIP, 24-bit)', 'Stems (ZIP, 24-bit)'), 'stems'), new Option('MIDI (.mid)', 'midi'));
+    const exportBtn = button(L('Dışa aktar', 'Export'), () => void this.export(exportBtn, format.value), { class: 'export-btn' });
+    const save = button(L('Kaydet', 'Save'), () => this.saveJson(), { title: L('Projeyi .json dosyası olarak indir (Ctrl/⌘ S)', 'Download the project as a .json file (Ctrl/⌘ S)') });
     const file = el('input', { type: 'file', accept: '.json,application/json', hidden: '' });
     file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; if (f) void this.loadJson(f); });
-    const loadBtn = button('Load JSON', () => file.click());
-    const starters = el('select', { 'aria-label': 'Hazır projeler' });
-    starters.append(new Option('Hazır projeler…', ''));
+    const loadBtn = button(L('Aç', 'Open'), () => file.click(), { title: L('Proje dosyası aç (sayfaya sürüklemek de olur)', 'Open a project file (or drop it on the page)') });
+    const starters = el('select', { 'aria-label': L('Hazır projeler', 'Starter projects') });
+    starters.append(new Option(L('Hazır projeler…', 'Starters…'), ''), new Option(L('Boş proje', 'Empty project'), 'empty'));
     STARTERS.forEach((s, i) => starters.append(new Option(s.name, String(i))));
     starters.addEventListener('change', () => {
       const i = starters.value; starters.value = '';
-      if (i === '' || !confirm('Hazır proje açılsın mı? Mevcut proje (otomatik kayıt) üzerine yazılır; saklamak için önce Save JSON.')) return;
-      void this.onProjectLoaded?.(STARTERS[Number(i)].make());
+      if (i === '' || !confirm(L('Açılsın mı? Mevcut projenin (otomatik kayıt) üzerine yazılır; saklamak için önce Kaydet.', 'Open it? It replaces the current (autosaved) project; press Save first to keep that one.'))) return;
+      void this.onProjectLoaded?.(i === 'empty' ? emptyProject() : STARTERS[Number(i)].make());
     });
-    const panic = button('Panic', () => { app.engine.panic(); this.refresh(); }, { class: 'panic', title: 'Tüm sesleri hemen kes' });
+    const panic = button('Panic', () => { app.engine.panic(); this.refresh(); }, { class: 'panic', title: L('Tüm sesleri hemen kes', 'Cut all sound at once') });
     this.saveState = el('span', { class: 'save-state' });
-    app.onSaved = (ok) => { this.saveState.textContent = ok ? 'otomatik kaydedildi' : 'otomatik kayıt başarısız'; };
+    app.onSaved = (ok) => { this.saveState.textContent = ok ? L('otomatik kaydedildi', 'autosaved') : L('otomatik kayıt başarısız', 'autosave failed'); };
 
-    root.append(logo, this.playBtn,
+    root.append(logo, this.playBtn, this.recBtn, metro,
       el('div', { class: 'tgroup' }, ...this.modeBtns),
       el('div', { class: 'tgroup' }, el('label', {}, 'BPM', this.bpm), el('label', {}, 'Swing', this.swing, this.swingOut)),
       this.pos, this.meter, this.load, el('span', { class: 'grow' }),
-      el('div', { class: 'tgroup' }, bits, exportBtn), el('div', { class: 'tgroup' }, save, loadBtn, file), starters, panic, this.saveState);
+      el('div', { class: 'tgroup' }, this.undoBtn, this.redoBtn), this.name,
+      el('div', { class: 'tgroup' }, format, exportBtn), el('div', { class: 'tgroup' }, save, loadBtn, file), starters, panic, langButton(() => app.saveNow()), this.saveState);
     this.refresh();
   }
 
   toggle(): void {
     const e = this.app.engine;
-    if (e.isPlaying) e.stop(); else e.play();
+    if (e.isPlaying) { e.stop(); this.record(false); } else e.play();
     this.refresh();
   }
 
+  /** Arms or ends live recording; arming starts playback. */
+  record(on: boolean): void {
+    this.recBtn.setAttribute('aria-pressed', String(on));
+    this.onRecord?.(on);
+    if (on && !this.app.engine.isPlaying) this.toggle();
+  }
+
+  get recording(): boolean { return this.recBtn.getAttribute('aria-pressed') === 'true'; }
+
   setPosition(text: string): void { if (this.pos.textContent !== text) this.pos.textContent = text; }
-  setLoad(load: number, voices: number[]): void { this.load.textContent = `DSP ≈${Math.round(load * 100)}% · ses ${voices.join('/')}`; }
+  setLoad(load: number, voices: number[]): void { this.load.textContent = `DSP ≈${Math.round(load * 100)}% · ${L('ses', 'voices')} ${voices.join('/')}`; }
 
   drawMeter(): void {
     const a = this.app.engine.mixer.master;
@@ -97,36 +122,56 @@ export class Transport implements View {
     this.modeBtns[0].setAttribute('aria-pressed', String(p.mode === 'pattern'));
     this.modeBtns[1].setAttribute('aria-pressed', String(p.mode === 'song'));
     if (document.activeElement !== this.bpm) this.bpm.value = String(p.bpm);
+    if (document.activeElement !== this.name) this.name.value = p.name;
+    this.refreshHistory();
     this.swing.value = String(p.swing);
     this.swingOut.textContent = `${p.swing}%`;
   }
 
-  private saveJson(): void {
+  refreshHistory(): void {
+    this.undoBtn.disabled = !this.app.history.canUndo;
+    this.redoBtn.disabled = !this.app.history.canRedo;
+  }
+
+  saveJson(): void {
     const p = this.app.project;
     const blob = new Blob([JSON.stringify(p, null, 1)], { type: 'application/json' });
     download(blob, `${slug(p.name)}.anode-studio.json`);
   }
 
-  private async loadJson(f: File): Promise<void> {
+  async loadJson(f: File): Promise<void> {
     try {
       const p = cleanProject(JSON.parse(await f.text()));
       await this.onProjectLoaded?.(p);
-    } catch (e) { this.onError?.(`Proje yüklenemedi: ${e instanceof Error ? e.message : String(e)}`); }
+    } catch (e) { this.onError?.(`${L('Proje yüklenemedi', 'Could not load the project')}: ${e instanceof Error ? e.message : String(e)}`); }
   }
 
-  private async export(btn: HTMLButtonElement, bits: 16 | 24): Promise<void> {
-    const app = this.app, p = app.project;
-    const values = p.synths.map((s) => s.values ?? app.engine.meta.defaults);
-    btn.disabled = true;
+  private async export(btn: HTMLButtonElement, format: string): Promise<void> {
+    const app = this.app, p = JSON.parse(JSON.stringify(app.project)) as Project;
+    const base = `${slug(p.name)}-${p.mode === 'song' ? 'song' : `P${p.current + 1}`}-${p.bpm}bpm`;
+    const db = (v: number) => `${(20 * Math.log10(Math.max(1e-9, v))).toFixed(1)} dBFS`;
     const label = btn.textContent;
+    btn.disabled = true;
     try {
-      const wasm = await prefetchStudioWasm();
-      const snapshot = JSON.parse(JSON.stringify(p)) as Project;
-      const r = await renderProject(snapshot, wasm, values, app.userTables, bits, (stage, done) => { btn.textContent = `${stage} ${Math.round(done * 100)}%`; });
-      download(r.blob, `${slug(p.name)}-${p.mode === 'song' ? 'song' : `P${p.current + 1}`}-${p.bpm}bpm-${bits}bit.wav`);
-      this.saveState.textContent = `WAV: ${r.seconds.toFixed(1)} s ses, synth ${(r.synthMs / 1000).toFixed(1)} s + miks ${(r.mixMs / 1000).toFixed(1)} s, tepe ${(20 * Math.log10(Math.max(1e-9, r.peak))).toFixed(1)} dBFS`;
+      if (format === 'midi') {
+        download(new Blob([midiFile(p)], { type: 'audio/midi' }), `${base}.mid`);
+        this.saveState.textContent = 'MIDI ✓';
+        return;
+      }
+      const input: ExportInput = { project: p, wasm: await prefetchStudioWasm(), values: p.synths.map((s) => s.values ?? app.engine.meta.defaults), userTables: app.userTables };
+      const progress = (stage: string, done: number) => { btn.textContent = `${stage} ${Math.round(done * 100)}%`; };
+      if (format === 'stems') {
+        const files = await renderStems(input, progress);
+        download(await zip([...files, { name: `${base}.mid`, data: new Blob([midiFile(p)]) }]), `${base}-stems.zip`);
+        this.saveState.textContent = `${L('Kanallar', 'Stems')}: ${files.length} WAV + MIDI`;
+      } else {
+        const bits = Number(format) as 16 | 24;
+        const r = await renderProject(input, bits, progress);
+        download(r.blob, `${base}-${bits}bit.wav`);
+        this.saveState.textContent = `WAV: ${r.seconds.toFixed(1)} s, ${((r.synthMs + r.mixMs) / 1000).toFixed(1)} s ${L('sürdü', 'to render')}, ${L('tepe', 'peak')} ${db(r.peak)}`;
+      }
     } catch (e) {
-      this.onError?.(`Export başarısız: ${e instanceof Error ? e.message : String(e)}`);
+      this.onError?.(`${L('Dışa aktarma başarısız', 'Export failed')}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       btn.disabled = false;
       btn.textContent = label;

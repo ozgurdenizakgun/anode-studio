@@ -46,7 +46,9 @@ function softClipCurve(): Float32Array<ArrayBuffer> {
   return c;
 }
 
-export function buildMixer(ctx: BaseAudioContext, p: Project, live: boolean): Mixer {
+/** `raw` leaves out the master compressor and soft clip (stems: they add up to the mix before the
+    limiter). */
+export function buildMixer(ctx: BaseAudioContext, p: Project, live: boolean, raw = false): Mixer {
   const bus = ctx.createGain();
   const masterGain = ctx.createGain();
   const limiter = ctx.createDynamicsCompressor();
@@ -55,10 +57,12 @@ export function buildMixer(ctx: BaseAudioContext, p: Project, live: boolean): Mi
   const clip = ctx.createWaveShaper();
   clip.curve = softClipCurve();
   clip.oversample = '2x';
-  bus.connect(masterGain).connect(limiter).connect(clip);
+  bus.connect(masterGain);
+  if (raw) masterGain.connect(ctx.destination);
+  else masterGain.connect(limiter).connect(clip);
   let master: AnalyserNode | null = null;
   if (live) { master = ctx.createAnalyser(); master.fftSize = 1024; clip.connect(master); }
-  clip.connect(ctx.destination);
+  if (!raw) clip.connect(ctx.destination);
 
   // delay (feedback loop with a low-pass) and reverb
   const delayIn = ctx.createGain(), delay = ctx.createDelay(2), fb = ctx.createGain(), damp = ctx.createBiquadFilter(), delayOut = ctx.createGain();

@@ -3,3 +3,5 @@ dist/
 build/
 public/studio.wasm
 .DS_Store
+test-results/
+playwright-report/

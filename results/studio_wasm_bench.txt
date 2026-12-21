@@ -1,16 +1,16 @@
-studio.wasm: 151835 B, gzip -9 65600 B   (node v22.24.0, arm64)
-memory: initial 120.0 MiB, after 3 engines 120.0 MiB, after 8 shared tables 120.0 MiB; tables built in 245 ms; memory.grow events: 0
+studio.wasm: 152127 B, gzip -9 65645 B   (node v22.24.0, arm64)
+memory: initial 120.0 MiB, after 3 engines 120.0 MiB, after 8 shared tables 120.0 MiB; tables built in 262 ms; memory.grow events: 0
 heap end after init + tables: 40.8 MiB (one table pool + 3 engines)
 anode.wasm (single engine) heap end after tables: 40.4 MiB -> 3 separate instances would need ~121.1 MiB
 
 equivalence vs anode.wasm: 57 presets, 6-note chord, max |diff| = 0 (bit-identical)
 sample-accurate note-on: requested offset 77, first non-zero output sample 82 (Thermion latency 6 samples)
-3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 1x): mean 0.307 ms (11.5 %), p99 0.351 ms, max 0.380 ms per block; voices 1/6/4
-3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 4x): mean 0.926 ms (34.7 %), p99 0.997 ms, max 1.130 ms per block; voices 1/6/4
-3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 8x): mean 1.688 ms (63.3 %), p99 1.800 ms, max 1.984 ms per block; voices 1/6/4
+3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 1x): mean 0.314 ms (11.8 %), p99 0.341 ms, max 0.383 ms per block; voices 1/6/4
+3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 4x): mean 0.936 ms (35.1 %), p99 1.008 ms, max 1.055 ms per block; voices 1/6/4
+3 channels playing (Bass 2 + Chords 6 + Lead 4 notes, Thermion 8x): mean 1.748 ms (65.5 %), p99 2.485 ms, max 3.600 ms per block; voices 1/6/4
 
 silence, 3 channels asleep (1/1/1): mean 0.0000 ms (0.0 %) per block
-silence, sleep disabled (rendered):  mean 0.3569 ms (13.4 %) per block
+silence, sleep disabled (rendered):  mean 0.3660 ms (13.7 %) per block
 subnormal words rewritten by one silent block: asleep 3, rendered 15
 
 studio.wasm memory.grow events in total: 0; final memory 120.0 MiB

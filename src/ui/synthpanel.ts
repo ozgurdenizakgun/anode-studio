@@ -1,18 +1,21 @@
-// Synth panel of the selected Anode channel: 57 factory presets grouped by category, voice mode /
-// glide / polyphony, Osc A / B, filter, amp and mod envelopes, LFO 1 and Thermion. Every control
-// is generated from the parameter table studio.wasm reports (ParamSpec.h). A .wav dropped on an
-// oscillator becomes that channel's user wavetable (built in a Worker).
+// Synth panel of the selected Anode channel: 57 factory presets grouped by category and every
+// parameter of the engine, laid out by the module list shared with the single-synth page. A .wav
+// dropped on an oscillator (or picked with WAV…) becomes that channel's user wavetable, built in a
+// Worker and saved inside the project.
 
 import type { ParamMeta } from '../../anode/web/src/audio/wasm';
 import { parseWav } from '../../anode/web/src/audio/wav';
-import { knob, segmented, select, toggle, type Control } from '../../anode/web/src/ui/controls';
+import { control, type Control, type select } from '../../anode/web/src/ui/controls';
+import { L } from '../../anode/web/src/ui/i18n';
+import { synthModules, type ControlType } from '../../anode/web/src/ui/modules';
 import { prefetchStudioWasm } from '../audio/engine';
-import type { FromStudioImport, ToStudioImport } from '../audio/import-worker';
+import { buildTable, encodeTable } from '../audio/tables';
 import { SYNTH_NAMES } from '../project';
 import { App, el, type View } from './app';
 import { loadPresetInto, presetSelect } from './presets';
 
-const OS_WARNING = '8x oversampling: Thermion maliyeti yaklaşık 2 katına çıkar (Node v22 / Apple M ölçümünde 3 ağır kanal blok bütçesinin ~%64\'ü). Zayıf cihazlarda çıtırtı olabilir.';
+const OS_WARNING = L('8x oversampling: Thermion maliyeti yaklaşık 2 katına çıkar (Node v22 / Apple M ölçümünde 3 ağır kanal blok bütçesinin ~%64\'ü). Zayıf cihazlarda çıtırtı olabilir.',
+  '8x oversampling roughly doubles Thermion\'s cost (Node v22 on Apple M: 3 heavy channels take ~64 % of the block budget). Slow devices may crackle.');
 
 export class SynthPanel implements View {
   private readonly app: App;
@@ -26,7 +29,6 @@ export class SynthPanel implements View {
     this.root = root;
     document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('dragging-file'); } });
     document.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) document.body.classList.remove('dragging-file'); });
-    document.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging-file'); });
     this.refresh();
   }
 
@@ -50,91 +52,78 @@ export class SynthPanel implements View {
       if (id === 'th_os') warn.textContent = v >= 2 ? OS_WARNING : '';
       app.changed(false);
     };
-    const add = (id: string, type: 'knob' | 'toggle' | 'select' | 'seg', label?: string): HTMLElement => {
-      const p = P(id), v = values[p.index], cb = (x: number) => set(id, x);
-      const c = type === 'knob' ? knob(p, v, cb, label) : type === 'toggle' ? toggle(p, v, cb, label) : type === 'seg' ? segmented(p, v, cb, label) : select(p, v, cb, label);
+    const add = (id: string, type: ControlType, label?: string): HTMLElement => {
+      const p = P(id), c = control(type, p, values[p.index], (x) => set(id, x), label);
       this.controls.set(id, c);
       return c.el;
-    };
-    const module = (title: string, cls: string, ...rows: HTMLElement[][]) => {
-      const m = el('section', { class: `module ${cls}` }, el('h2', { text: title, lang: 'en' }));
-      rows.forEach((r) => m.append(el('div', { class: 'row' }, ...r)));
-      return m;
     };
 
     // header: preset, voice mode, glide, polyphony
     const ps = presetSelect(meta, (idx) => { void loadPresetInto(app, ch, idx); });
     ps.set(e.presetIndex(app.project.synths[ch].presetName));
-    const poly = el('select', { 'aria-label': 'Polifoni sınırı' });
-    for (let n = 1; n <= 12; n++) poly.append(new Option(`${n} ses`, String(n)));
+    const poly = el('select', { 'aria-label': L('Polifoni sınırı', 'Polyphony limit') });
+    for (let n = 1; n <= 12; n++) poly.append(new Option(`${n} ${L('ses', n === 1 ? 'voice' : 'voices')}`, String(n)));
     poly.value = String(app.project.synths[ch].maxVoices);
     poly.addEventListener('change', () => { app.project.synths[ch].maxVoices = Number(poly.value); e.setMaxVoices(ch, Number(poly.value)); app.changed(false); });
     const warn = el('p', { class: 'warn' });
     if (values[e.index('th_os')] >= 2) warn.textContent = OS_WARNING;
-    this.status = el('p', { class: 'muted', text: 'Osc A / B kutusuna bir .wav sürükleyip bırakarak bu kanala wavetable yükleyebilirsiniz.' });
+    this.status = el('p', { class: 'muted', text: L('Osc A / B kutusuna bir .wav sürükleyip bırakın (veya WAV… düğmesi): bu kanalın wavetable\'ı olur ve projeyle birlikte kaydedilir.', 'Drop a .wav on Osc A / B (or press WAV…): it becomes this channel\'s wavetable and is saved with the project.') });
     this.status.style.fontSize = '12px';
     this.status.style.margin = '6px 0 0';
 
     const top = el('div', { class: 'synth-top' },
       el('label', { class: 'select' }, el('span', { text: `${SYNTH_NAMES[ch]} preset (57)` }), ps.el),
-      add('voice_mode', 'seg', 'Voice'), add('glide', 'knob'), el('label', { class: 'select' }, el('span', { text: 'Polifoni' }), poly),
+      add('voice_mode', 'seg', 'Voice'), add('glide', 'knob'), add('bend_range', 'knob', 'Bend'), el('label', { class: 'select' }, el('span', { text: L('Polifoni', 'Polyphony') }), poly),
     );
 
-    const osc = (o: 'a' | 'b', name: string) => {
-      const m = module(name, 'osc',
-        [add(`${o}_on`, 'toggle', 'On'), add(`${o}_table`, 'select', 'Table'), add(`${o}_warp`, 'select', 'Warp')],
-        [add(`${o}_pos`, 'knob', 'WT Pos'), add(`${o}_warpamt`, 'knob', 'Warp'), add(`${o}_oct`, 'knob', 'Oct'), add(`${o}_semi`, 'knob', 'Semi')],
-        [add(`${o}_uni`, 'knob', 'Unison'), add(`${o}_detune`, 'knob', 'Detune'), add(`${o}_level`, 'knob', 'Level'), add(`${o}_pan`, 'knob', 'Pan')]);
-      m.addEventListener('drop', (ev) => {
-        ev.preventDefault(); ev.stopPropagation(); document.body.classList.remove('dragging-file');
-        const f = ev.dataTransfer?.files[0];
-        if (f) void this.importWav(ch, o === 'a' ? 0 : 1, f);
-      });
-      return m;
+    const picker = el('input', { type: 'file', accept: '.wav,audio/wav,audio/x-wav', hidden: '' });
+    let pickFor: 0 | 1 = 0;
+    picker.addEventListener('change', () => { const f = picker.files?.[0]; picker.value = ''; if (f) void this.importWav(ch, pickFor, f); });
+    const wavButton = (o: 0 | 1) => {
+      const b = el('button', { type: 'button', class: 'small', title: L('.wav dosyasını bu osilatöre wavetable olarak yükle', 'Load a .wav file as this oscillator\'s wavetable') }, 'WAV…');
+      b.addEventListener('click', () => { pickFor = o; picker.click(); });
+      return b;
     };
-
-    const mods = el('div', { class: 'smods' },
-      osc('a', 'Osc A'), osc('b', 'Osc B'),
-      module('Filter', '', [add('flt_on', 'toggle', 'On'), add('flt_type', 'select', 'Mode')],
-        [add('flt_cutoff', 'knob', 'Cutoff'), add('flt_res', 'knob', 'Res'), add('flt_env', 'knob', 'Env'), add('flt_drive', 'knob', 'Drive'), add('flt_key', 'knob', 'Key')]),
-      module('Amp ADSR', '', [add('amp_a', 'knob', 'A'), add('amp_d', 'knob', 'D'), add('amp_s', 'knob', 'S'), add('amp_r', 'knob', 'R'), add('amp_vel', 'knob', 'Vel')]),
-      module('Mod ADSR', '', [add('menv_a', 'knob', 'A'), add('menv_d', 'knob', 'D'), add('menv_s', 'knob', 'S'), add('menv_r', 'knob', 'R')]),
-      module('LFO 1', '', [add('lfo1_shape', 'select', 'Shape'), add('lfo1_sync', 'toggle', 'Sync'), add('lfo1_retrig', 'toggle', 'Retrig')],
-        [add('lfo1_rate', 'knob', 'Rate'), add('lfo1_div', 'select', 'Div')]),
-      module('Thermion', 'thermion', [add('th_on', 'toggle', 'On'), add('th_os', 'seg', 'OS')],
-        [add('th_drive', 'knob', 'Drive'), add('th_tape', 'knob', 'Tape'), add('th_mix', 'knob', 'Mix'), add('master', 'knob', 'Out')], [warn]),
-    );
-    this.root.replaceChildren(top, mods, this.status);
+    const mods = el('div', { class: 'smods' }, ...synthModules(add, (o) => [wavButton(o)], warn));
+    mods.querySelectorAll<HTMLElement>('[data-osc]').forEach((m) => m.addEventListener('drop', (ev) => {
+      const f = ev.dataTransfer?.files[0];
+      if (!f || !/\.wav$/i.test(f.name)) return; // anything else: the page's own drop handler
+      ev.preventDefault(); ev.stopPropagation(); document.body.classList.remove('dragging-file');
+      void this.importWav(ch, m.dataset.osc === '1' ? 1 : 0, f);
+    }));
+    this.nameTables(ch);
+    this.root.replaceChildren(top, mods, this.status, picker);
   }
 
-  private async importWav(ch: number, osc: number, file: File): Promise<void> {
-    const status = this.status;
-    const say = (s: string) => { if (status) status.textContent = s; };
+  /** "User WAV" -> "User: <file name>" in the table menus. */
+  private nameTables(ch: number): void {
+    const names = this.app.engine.meta.tableNames;
+    this.app.project.synths[ch].tables.forEach((t, o) => {
+      (this.controls.get(o === 0 ? 'a_table' : 'b_table') as ReturnType<typeof select> | undefined)?.setNames(names.map((n, i) => (t && i === names.length - 1 ? `User: ${t.name}` : n)));
+    });
+  }
+
+  private async importWav(ch: number, osc: 0 | 1, file: File): Promise<void> {
+    const app = this.app, e = app.engine, synth = app.project.synths[ch];
+    const say = (s: string) => { if (this.status) this.status.textContent = s; };
     try {
-      say(`${file.name}: okunuyor`);
-      const wav = parseWav(await file.arrayBuffer());
-      say(`${file.name}: wavetable kuruluyor (Worker)`);
-      const wasm = await prefetchStudioWasm();
-      const built = await new Promise<{ frames: number; samples: Float32Array }>((resolve, reject) => {
-        const w = new Worker(new URL('../audio/import-worker.ts', import.meta.url), { type: 'module' });
-        w.onerror = (ev) => { w.terminate(); reject(new Error(ev.message || 'import worker')); };
-        w.onmessage = (ev: MessageEvent<FromStudioImport>) => { w.terminate(); if (ev.data.type === 'built') resolve(ev.data); else reject(new Error(ev.data.message)); };
-        const msg: ToStudioImport = { type: 'build', wasm: wasm.slice(0), mono: wav.mono };
-        w.postMessage(msg, [msg.wasm, wav.mono.buffer]);
-      });
-      this.app.userTables[ch][osc] = built.samples.slice();
-      this.app.engine.installUserTable(ch, osc, built.samples);
-      const id = osc === 0 ? 'a_table' : 'b_table', i = this.app.engine.index(id);
-      const values = this.app.project.synths[ch].values;
-      const user = this.app.engine.meta.tableNames.length - 1;
-      if (values) values[i] = user;
-      this.app.engine.setParam(ch, i, user);
-      this.controls.get(id)?.set(user);
-      this.app.changed(false);
-      say(`${file.name}: ${built.frames} kare, ${SYNTH_NAMES[ch]} Osc ${osc === 0 ? 'A' : 'B'} tablosu. (Kullanıcı tabloları JSON'a kaydedilmez.)`);
+      say(`${file.name}: ${L('okunuyor', 'reading')}`);
+      const table = encodeTable(file.name.replace(/\.wav$/i, ''), parseWav(await file.arrayBuffer()).mono);
+      say(`${file.name}: ${L('wavetable kuruluyor', 'building the wavetable')}`);
+      const built = await buildTable(await prefetchStudioWasm(), table);
+      if (app.project.synths[ch] !== synth) return; // another project was opened meanwhile
+      app.userTables[ch][osc] = built.samples.slice();
+      e.installUserTable(ch, osc, built.samples);
+      const id = osc === 0 ? 'a_table' : 'b_table', i = e.index(id), user = e.meta.tableNames.length - 1;
+      synth.tables = synth.tables.map((t, o) => (o === osc ? table : t));
+      synth.values ??= [...e.meta.defaults];
+      synth.values[i] = user;
+      e.setParam(ch, i, user);
+      app.changed(false);
+      if (app.selected === ch) { this.nameTables(ch); this.controls.get(id)?.set(user); }
+      say(`${file.name} → ${SYNTH_NAMES[ch]} Osc ${osc === 0 ? 'A' : 'B'}: ${built.frames} ${L('kare, projeyle birlikte kaydedilir.', `${built.frames === 1 ? 'frame' : 'frames'}, saved with the project.`)}`);
     } catch (err) {
-      say(`WAV yüklenemedi: ${err instanceof Error ? err.message : String(err)}`);
+      say(`${L('WAV yüklenemedi', 'Could not load the WAV')}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }
-

@@ -71,6 +71,9 @@ class StudioProcessor extends AudioWorkletProcessor {
       case 'max-voices': x.studio_set_max_voices(m.ch, m.value); break;
       case 'note-on': x.studio_note_on(m.ch, m.note, m.velocity, 0); break;
       case 'note-off': x.studio_note_off(m.ch, m.note, 0); break;
+      case 'cc': x.studio_controller(m.ch, m.cc, m.value); break;
+      case 'bend': x.studio_pitch_bend(m.ch, m.value); break;
+      case 'pressure': x.studio_pressure(m.ch, m.value); break;
       case 'events': for (const e of m.list) this.enqueue(e); break;
       case 'stop':
         this.qLen = 0;
