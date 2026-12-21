@@ -26,6 +26,7 @@ export interface StudioExports {
   studio_all_notes_off(c: number, offset: number): void;
   studio_controller(c: number, cc: number, v: number): void;
   studio_pitch_bend(c: number, v: number): void;
+  studio_pressure(c: number, v: number): void;
   studio_panic(): void;
   studio_set_bpm(bpm: number): void;
   studio_param_count(): number;

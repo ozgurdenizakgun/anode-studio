@@ -19,7 +19,7 @@ scope.onmessage = async (e) => {
     wasm.f32.set(mono, p >> 2);
     const frames = x.studio_import_build(p, mono.length);
     x.studio_free(p);
-    if (frames <= 0) { scope.postMessage({ type: 'failed', message: 'Dosya çok kısa (en az 8 örnek gerekir).' }); return; }
+    if (frames <= 0) { scope.postMessage({ type: 'failed', message: 'the file is too short (at least 8 samples needed)' }); return; }
     const count = x.studio_table_float_count();
     const samples = wasm.f32.slice(x.studio_import_result() >> 2, (x.studio_import_result() >> 2) + count);
     scope.postMessage({ type: 'built', frames, samples }, [samples.buffer]);

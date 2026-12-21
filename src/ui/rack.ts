@@ -3,6 +3,7 @@
 // right-click or Shift for an accent). Clicking an Anode row selects it for the Piano Roll,
 // the Synth panel and the computer keyboard.
 
+import { L } from '../../anode/web/src/ui/i18n';
 import { DRUM_NAMES, KIT_DEFAULTS, KIT_NAMES, LIBRARY, NUM_DRUMS, prepareDrums } from '../audio/drums';
 import { NUM_PATTERNS, NUM_SYNTHS, SYNTH_NAMES, VEL_ACCENT, VEL_NORMAL, mixOf, type Project } from '../project';
 import { App, button, el, mini, panText, pct, type View } from './app';
@@ -21,13 +22,13 @@ export class Rack implements View {
 
   constructor(app: App, root: HTMLElement) {
     this.app = app;
-    this.patTabs = el('div', { class: 'pat-tabs', role: 'group', 'aria-label': 'Patternler' });
+    this.patTabs = el('div', { class: 'pat-tabs', role: 'group', 'aria-label': L('Patternler', 'Patterns') });
     this.lenBtn = button('', () => {
       const pat = this.pattern();
       pat.length = pat.length === 16 ? 32 : 16;
       app.changed();
-    }, { title: 'Pattern uzunluğu' });
-    this.kitSel = el('select', { 'aria-label': 'Davul kiti karakteri' });
+    }, { title: L('Pattern uzunluğu', 'Pattern length') });
+    this.kitSel = el('select', { 'aria-label': L('Davul kiti karakteri', 'Drum kit character') });
     KIT_NAMES.forEach((n, i) => this.kitSel.append(new Option(`Kit: ${n}`, String(i))));
     this.kitSel.addEventListener('change', () => {
       const p = app.project;
@@ -36,14 +37,15 @@ export class Rack implements View {
       prepareDrums(app.engine.ctx, p.kit, p.drums.map((d) => d.sound));
       app.changed();
     });
+    const knobs = button(L('Düğmeler', 'Knobs'), () => { knobs.setAttribute('aria-pressed', String(root.classList.toggle('show-minis'))); }, { class: 'knobs-btn', 'aria-pressed': 'false' }); // narrow screens only
     const head = el('div', { class: 'rack-head' }, el('h2', { text: 'Channel Rack' }), this.patTabs, this.lenBtn,
-      button('Kopyala', () => this.copy(), { title: 'Bu patterni panoya kopyala' }),
-      button('Yapıştır', () => this.paste(), { title: 'Panodaki patterni buraya yapıştır' }),
-      button('Temizle', () => this.clear(), { title: 'Bu patterni temizle' }),
-      el('span', { class: 'grow' }), this.kitSel);
+      button(L('Kopyala', 'Copy'), () => this.copy(), { title: L('Bu patterni panoya kopyala', 'Copy this pattern') }),
+      button(L('Yapıştır', 'Paste'), () => this.paste(), { title: L('Panodaki patterni buraya yapıştır', 'Paste the copied pattern here') }),
+      button(L('Temizle', 'Clear'), () => this.clear(), { title: L('Bu patterni temizle', 'Clear this pattern') }),
+      el('span', { class: 'grow' }), this.kitSel, knobs);
     root.append(head);
     for (let k = 0; k < NUM_SYNTHS + NUM_DRUMS; k++) { const r = this.makeRow(k); this.rows.push(r); root.append(r.root); }
-    root.append(el('p', { class: 'rack-hint', text: 'Tıkla / sürükle: adım boya · Sağ tık veya Shift: vurgu (accent) · Anode satırına tıkla: Piano Roll ve Synth paneli o kanalı açar.' }));
+    root.append(el('p', { class: 'rack-hint', text: L('Tıkla / sürükle: adım boya · Sağ tık veya Shift: vurgu (dokunmatikte ikinci dokunuş) · Anode satırına tıkla: Piano Roll ve Synth paneli o kanalı açar.', 'Click / drag: paint steps · right-click or Shift: accent (on touch: second tap) · click an Anode row: the Piano Roll and Synth panel show that channel.') }));
     root.addEventListener('contextmenu', (e) => { if ((e.target as HTMLElement).classList.contains('step')) e.preventDefault(); });
     window.addEventListener('pointerup', () => { this.painting = null; });
     this.refresh();
@@ -75,7 +77,7 @@ export class Rack implements View {
     const name = button(isSynth ? SYNTH_NAMES[k] : DRUM_NAMES[d], () => {
       if (isSynth) app.select(k);
       else this.preview(k);
-    }, { class: 'chname', title: isSynth ? 'Seç: Piano Roll / Synth' : 'Dinle' });
+    }, { class: 'chname', title: isSynth ? L('Seç: Piano Roll / Synth', 'Select: Piano Roll / Synth') : L('Dinle', 'Listen') });
 
     let selector: HTMLElement;
     const minis: { refresh(): void }[] = [];
@@ -89,7 +91,7 @@ export class Rack implements View {
       const pan = mini('Pan', -1, 1, 0, () => mx().pan, (v) => { mx().pan = v; app.changed(false); }, panText);
       minisEl.append(vol.el, pan.el); minis.push(vol, pan);
     } else {
-      const sel = el('select', { 'aria-label': `${DRUM_NAMES[d]} sesi` });
+      const sel = el('select', { 'aria-label': `${DRUM_NAMES[d]} ${L('sesi', 'sound')}` });
       LIBRARY[d].forEach((s, i) => sel.append(new Option(`${i + 1}. ${s.name}`, String(i))));
       sel.addEventListener('change', () => { app.project.drums[d].sound = Number(sel.value); app.changed(false); this.preview(k); });
       selector = sel;
@@ -110,7 +112,7 @@ export class Rack implements View {
       const s = Number(t.dataset.step);
       const accent = e.button === 2 || e.shiftKey;
       const cur = this.cell(k, s);
-      const target = accent ? (cur === 2 ? 0 : 2) : cur > 0 ? 0 : 1;
+      const target = accent ? (cur === 2 ? 0 : 2) : e.pointerType === 'touch' ? (cur + 1) % 3 : cur > 0 ? 0 : 1;
       this.painting = { k, target };
       this.setCell(k, s, target);
       if (isSynth) app.select(k);
@@ -160,14 +162,14 @@ export class Rack implements View {
   }
 
   private drawSteps(k: number, steps: HTMLElement): void {
-    const pat = this.pattern(), L = pat.length;
-    steps.style.gridTemplateColumns = `repeat(${L}, minmax(0, 1fr))`;
-    if (steps.childElementCount !== L) {
-      steps.replaceChildren(...Array.from({ length: L }, (_, s) => el('button', { type: 'button', class: 'step', 'data-step': String(s), tabindex: '-1', 'aria-label': `Adım ${s + 1}` })));
+    const pat = this.pattern(), len = pat.length;
+    steps.style.setProperty('--cols', String(len));
+    if (steps.childElementCount !== len) {
+      steps.replaceChildren(...Array.from({ length: len }, (_, s) => el('button', { type: 'button', class: 'step', 'data-step': String(s), tabindex: '-1', 'aria-label': `${L('Adım', 'Step')} ${s + 1}` })));
     }
-    const tie = new Uint8Array(L);
-    if (k < NUM_SYNTHS) for (const n of pat.notes[k]) for (let s = n.step + 1; s < Math.min(L, n.step + n.len); s++) tie[s] = 1;
-    for (let s = 0; s < L; s++) {
+    const tie = new Uint8Array(len);
+    if (k < NUM_SYNTHS) for (const n of pat.notes[k]) for (let s = n.step + 1; s < Math.min(len, n.step + n.len); s++) tie[s] = 1;
+    for (let s = 0; s < len; s++) {
       const c = steps.children[s] as HTMLElement, v = this.cell(k, s);
       c.className = `step${Math.floor(s / 4) % 2 === 0 ? ' beat' : ''}${v === 1 ? ' on' : v === 2 ? ' on acc' : tie[s] ? ' tie' : ''}${s === this.playStep ? ' now' : ''}`;
     }

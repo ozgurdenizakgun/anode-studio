@@ -1,0 +1,101 @@
+# Builds the page and tests it: engine check, unit tests, Chromium / Firefox / WebKit, and the
+# offline zip's launchers on Windows and macOS. For a tag v* the zip is attached to the release.
+
+name: test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  EMSCRIPTEN_VERSION: 7.0.5
+  NODE_VERSION: 22
+
+jobs:
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: ${{ env.EMSCRIPTEN_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - run: npm ci
+      - run: npm run wasm
+      - run: npm run build
+      - name: Unit tests
+        run: npm test
+      - name: Browsers and a silent sound card
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=silent
+          pactl set-default-sink silent
+      - name: Browser tests
+        run: npm run test:browser
+      - name: Pack the offline zip
+        run: npm run zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: offline-zip
+          path: build/Anode-Studio-*.zip
+
+  offline:
+    needs: browsers
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: offline-zip
+          path: zip
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Expand-Archive (Get-ChildItem zip\*.zip).FullName -DestinationPath "unpacked folder"
+      - name: Unpack (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -xk zip/*.zip "unpacked folder"
+      - name: Start the launcher and check every file it serves
+        shell: bash
+        run: node offline/check.mjs "$(ls -d "unpacked folder"/Anode-Studio-*)"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: offline
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: offline-zip
+          path: zip
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Anode Studio ${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" zip/*.zip --repo "$GITHUB_REPOSITORY" --clobber

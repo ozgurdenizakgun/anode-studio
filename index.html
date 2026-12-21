@@ -4,19 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101216">
-  <meta name="description" content="Anode Studio: tarayıcıda hafif bir groovebox. 3 Anode wavetable synth kanalı (WebAssembly), 6 prosedürel davul kanalı, piano roll, mixer, song modu ve .wav export.">
-  <title>Anode Studio · tarayıcıda groovebox</title>
+  <meta name="description" content="Anode Studio: tarayıcıda hafif bir groovebox. 3 Anode wavetable synth kanalı (WebAssembly), 6 prosedürel davul kanalı, piano roll, mixer, song modu ve .wav export." data-en-content="Anode Studio: a light groovebox in the browser. 3 Anode wavetable synth channels (WebAssembly), 6 procedural drum channels, piano roll, mixer, song mode and .wav export.">
+  <title data-en="Anode Studio · groovebox in the browser">Anode Studio · tarayıcıda groovebox</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101216'/%3E%3Crect x='6' y='8' width='5' height='5' rx='1' fill='%23FF7A2F'/%3E%3Crect x='13.5' y='8' width='5' height='5' rx='1' fill='%232A303A'/%3E%3Crect x='21' y='8' width='5' height='5' rx='1' fill='%23FF7A2F'/%3E%3Crect x='6' y='19' width='5' height='5' rx='1' fill='%2338BDF8'/%3E%3Crect x='13.5' y='19' width='5' height='5' rx='1' fill='%2338BDF8'/%3E%3Crect x='21' y='19' width='5' height='5' rx='1' fill='%232A303A'/%3E%3C/svg%3E">
 </head>
 <body class="studio-page">
   <div id="overlay">
     <div class="start-card">
       <h1>ANODE<span class="studio-word">STUDIO</span></h1>
-      <p class="tagline">3 Anode synth · 6 prosedürel davul · piano roll · mixer · song modu</p>
-      <button id="start" type="button">Stüdyoyu Başlat</button>
+      <p class="tagline" data-en="3 Anode synths · 6 procedural drums · piano roll · mixer · song mode">3 Anode synth · 6 prosedürel davul · piano roll · mixer · song modu</p>
+      <button id="start" type="button" data-en="Start the studio">Stüdyoyu Başlat</button>
       <div id="progress" aria-hidden="true"><div></div></div>
-      <p id="start-status" role="status">Tarayıcılar sesi ancak bir tıklamadan sonra açar.</p>
-      <p class="fineprint">Kulaklık veya hoparlör sesini kısık başlatın. <a href="https://ozgurdenizakgun.github.io/anode/">Tek synth sürümü</a></p>
+      <p id="start-status" role="status" data-en="Browsers only allow sound after a click.">Tarayıcılar sesi ancak bir tıklamadan sonra açar.</p>
+      <p class="fineprint"><span data-en="Start with your headphones or speakers turned down.">Kulaklık veya hoparlör sesini kısık başlatın.</span> <a href="https://ozgurdenizakgun.github.io/anode/" data-en="Single-synth version">Tek synth sürümü</a></p>
+      <div id="start-lang" class="start-lang"></div>
     </div>
   </div>
 
@@ -37,9 +40,10 @@
       <div id="tab-mixer" class="tab-body" hidden></div>
       <div id="tab-song" class="tab-body" hidden></div>
     </section>
+    <section id="keybar" class="panel keybar" aria-label="Klavye" data-en-aria-label="Keyboard"></section>
     <footer>
-      <p>Klavye: <kbd>A</kbd>–<kbd>K</kbd> beyaz, <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> siyah tuşlar seçili Anode kanalını çalar, <kbd>Z</kbd>/<kbd>X</kbd> oktav, <kbd>Space</kbd> Play/Stop.</p>
-      <p>Thermion modelleri gerçek cihaz ölçümüyle kalibre edilmemiştir. Lisans: AGPLv3. · <a href="https://ozgurdenizakgun.github.io/anode/">Anode tek synth</a> · <a href="https://github.com/ozgurdenizakgun/anode-studio">Kaynak kod</a></p>
+      <p data-en="Keyboard: &lt;kbd&gt;A&lt;/kbd&gt;–&lt;kbd&gt;K&lt;/kbd&gt; white and &lt;kbd&gt;W&lt;/kbd&gt; &lt;kbd&gt;E&lt;/kbd&gt; &lt;kbd&gt;T&lt;/kbd&gt; &lt;kbd&gt;Y&lt;/kbd&gt; &lt;kbd&gt;U&lt;/kbd&gt; black keys play the selected Anode channel, &lt;kbd&gt;Z&lt;/kbd&gt;/&lt;kbd&gt;X&lt;/kbd&gt; octave, &lt;kbd&gt;Space&lt;/kbd&gt; Play/Stop, &lt;kbd&gt;R&lt;/kbd&gt; record, &lt;kbd&gt;Ctrl/⌘ Z&lt;/kbd&gt; undo.">Klavye: <kbd>A</kbd>–<kbd>K</kbd> beyaz, <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> siyah tuşlar seçili Anode kanalını çalar, <kbd>Z</kbd>/<kbd>X</kbd> oktav, <kbd>Space</kbd> Play/Stop, <kbd>R</kbd> kayıt, <kbd>Ctrl/⌘ Z</kbd> geri al.</p>
+      <p><span data-en="The Thermion models are not calibrated against measurements of a real device. Licence: AGPLv3.">Thermion modelleri gerçek cihaz ölçümüyle kalibre edilmemiştir. Lisans: AGPLv3.</span> · <a href="https://ozgurdenizakgun.github.io/anode/" data-en="Anode, the single synth">Anode tek synth</a> · <a href="https://github.com/ozgurdenizakgun/anode-studio" data-en="Source code">Kaynak kod</a></p>
     </footer>
   </div>
 

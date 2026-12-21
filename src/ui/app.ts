@@ -2,35 +2,45 @@
 // change hub. Every edit goes through app.changed(), which re-evaluates the timeline (playback
 // continues), updates the mixer, autosaves and redraws the views.
 
+import { L } from '../../anode/web/src/ui/i18n';
 import type { StudioEngine } from '../audio/engine';
-import type { Project } from '../project';
+import { History } from '../history';
+import { NOTE_MAX, NOTE_MIN, ROOT_NOTE, type Project } from '../project';
+import { saveProject } from '../storage';
 
 export interface View { refresh(): void; }
 
 export class App {
   readonly engine: StudioEngine;
   project: Project;
+  readonly history: History;
   /** Selected Anode channel (0 Bass, 1 Chords, 2 Lead): Piano Roll, Synth panel, keyboard. */
   selected = 0;
   /** Last pitch used per Anode channel (a click in the rack step grid plays it). */
-  readonly lastNote = [36, 60, 72];
+  readonly lastNote = [...ROOT_NOTE];
   /** Built user wavetables per channel / oscillator, kept for the export Worker. */
   readonly userTables: (Float32Array | null)[][] = [[null, null], [null, null], [null, null]];
   private readonly views: View[] = [];
   private readonly listeners: (() => void)[] = [];
   private saveTimer: number | null = null;
+  /** Notes held by hand (keyboard, MIDI, on-screen piano): note -> the channel it started on. */
+  private readonly held = new Map<number, number>();
   onSaved: ((ok: boolean) => void) | null = null;
+  /** Every note played by hand (recorder, piano lights). */
+  onPlayed: ((ch: number, note: number, on: boolean, velocity: number) => void) | null = null;
 
   constructor(engine: StudioEngine, project: Project) {
     this.engine = engine;
     this.project = project;
+    this.history = new History(project);
   }
 
   addView(v: View): void { this.views.push(v); }
   onChange(fn: () => void): void { this.listeners.push(fn); }
 
-  /** After any edit of `project`. */
-  changed(redraw = true): void {
+  /** After any edit of `project`. Edits in a row with the same `tag` are one undo step. */
+  changed(redraw = true, tag = ''): void {
+    this.history.record(this.project, tag);
     this.engine.setProject(this.project);
     if (redraw) this.views.forEach((v) => v.refresh());
     this.listeners.forEach((f) => f());
@@ -38,6 +48,7 @@ export class App {
   }
 
   select(ch: number): void {
+    if (ch !== this.selected) { this.releaseAll(); this.engine.controller(this.selected, 64, 0); this.engine.pitchBend(this.selected, 0); }
     this.selected = ch;
     this.views.forEach((v) => v.refresh());
     this.listeners.forEach((f) => f());
@@ -45,20 +56,37 @@ export class App {
 
   refreshAll(): void { this.views.forEach((v) => v.refresh()); }
 
+  /** Plays the selected channel by hand. */
+  play(note: number, on: boolean, velocity = 0.8): void {
+    if (on) {
+      if (this.held.has(note)) this.play(note, false);
+      this.held.set(note, this.selected);
+      this.engine.noteOn(this.selected, note, velocity);
+      this.lastNote[this.selected] = Math.max(NOTE_MIN, Math.min(NOTE_MAX, note));
+      this.onPlayed?.(this.selected, note, true, velocity);
+    } else {
+      const ch = this.held.get(note);
+      if (ch === undefined) return;
+      this.held.delete(note);
+      this.engine.noteOff(ch, note);
+      this.onPlayed?.(ch, note, false, 0);
+    }
+  }
+
+  releaseAll(): void { for (const note of [...this.held.keys()]) this.play(note, false); }
+
   private scheduleSave(): void {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => { this.saveTimer = null; this.onSaved?.(saveLocal(this.project)); }, 400);
+    this.saveTimer = window.setTimeout(() => void this.saveNow(), 400);
   }
-}
 
-export const STORAGE_KEY = 'anode-studio-project-v1';
-
-export function saveLocal(p: Project): boolean {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(p)); return true; } catch { return false; }
-}
-
-export function loadLocal(): unknown {
-  try { const s = localStorage.getItem(STORAGE_KEY); return s ? JSON.parse(s) : null; } catch { return null; }
+  /** Autosaves at once (the page is about to go away). */
+  async saveNow(): Promise<void> {
+    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    const ok = await saveProject(this.project);
+    this.onSaved?.(ok);
+  }
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<Record<string, string>> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -80,7 +108,7 @@ export function button(label: string, onClick: (e: MouseEvent) => void, props: P
 /** Small drag knob for the rack / mixer (vertical drag, wheel, double-click resets). */
 export function mini(label: string, min: number, max: number, def: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string, stepSize = 0): { el: HTMLElement; refresh(): void } {
   const S = 22, R = 8;
-  const root = el('div', { class: 'mini', title: `${label} (çift tık: sıfırla)`, tabindex: '0', role: 'slider', 'aria-label': label });
+  const root = el('div', { class: 'mini', title: `${label} (${L('çift tık: sıfırla', 'double-click: reset')})`, tabindex: '0', role: 'slider', 'aria-label': label });
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
   svg.setAttribute('width', String(S)); svg.setAttribute('height', String(S));

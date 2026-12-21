@@ -1,6 +1,7 @@
 // Mixer: 9 channel strips (fader, pan, mute / solo, peak meter, Delay and Reverb sends) and the
 // master strip (volume, BPM-synced delay time and feedback, return levels, limiter meter).
 
+import { L } from '../../anode/web/src/ui/i18n';
 import { DRUM_NAMES } from '../audio/drums';
 import { analyserPeak } from '../audio/mixer';
 import { DELAY_DIVS, NUM_CHANNELS, NUM_SYNTHS, SYNTH_NAMES, mixOf } from '../project';
@@ -30,24 +31,24 @@ export class MixerPanel implements View {
     const db = el('span', { class: 'db' });
     fader.addEventListener('input', () => { m().gain = Number(fader.value); db.textContent = `${dbText(m().gain)} dB`; app.changed(false); });
     this.masterMeter = el('canvas', { class: 'vmeter', width: '10', height: '150' });
-    const div = el('select', { 'aria-label': 'Delay zamanı' });
-    DELAY_DIVS.forEach((d, i) => div.append(new Option(`Delay ${d.name}`, String(i))));
-    div.addEventListener('change', () => { m().delayDiv = Number(div.value) as 0 | 1 | 2; app.changed(false); });
+    const div = el('select', { 'aria-label': L('Delay zamanı', 'Delay time') });
+    DELAY_DIVS.map((d, i) => ({ ...d, i })).sort((a, b) => a.beats - b.beats).forEach((d) => div.append(new Option(`Delay ${d.name}`, String(d.i))));
+    div.addEventListener('change', () => { m().delayDiv = Number(div.value); app.changed(false); });
     const fb = mini('FB', 0, 0.85, 0.35, () => m().delayFeedback, (v) => { m().delayFeedback = v; app.changed(false); }, pct);
     const dr = mini('Dly', 0, 1, 0.6, () => m().delayReturn, (v) => { m().delayReturn = v; app.changed(false); }, pct);
     const rr = mini('Rev', 0, 1, 0.7, () => m().reverbReturn, (v) => { m().reverbReturn = v; app.changed(false); }, pct);
     const master = el('div', { class: 'strip master' }, el('h3', { text: 'MASTER' }), el('div', { class: 'fader-row' }, fader, this.masterMeter), db,
-      div, el('div', { class: 'sends' }, fb.el, dr.el, rr.el), el('span', { class: 'db', text: 'Limiter: yumuşak' }));
+      div, el('div', { class: 'sends' }, fb.el, dr.el, rr.el), el('span', { class: 'db', text: L('Limiter: yumuşak', 'Limiter: soft') }));
     row.append(master);
     this.masterRefresh = () => { fader.value = String(m().gain); db.textContent = `${dbText(m().gain)} dB`; div.value = String(m().delayDiv); fb.refresh(); dr.refresh(); rr.refresh(); };
-    root.append(row, el('p', { class: 'song-help', text: 'Sendler post-fader. Delay BPM\'e kilitli (geri besleme döngüsünde 4.2 kHz low-pass). Reverb: prosedürel 2.4 s impulse ile ConvolverNode. Master: yumuşak kompresör-limiter + soft clip.' }));
+    root.append(row, el('p', { class: 'song-help', text: L('Sendler post-fader. Delay BPM\'e kilitli (geri besleme döngüsünde 4.2 kHz low-pass). Reverb: prosedürel 2.4 s impulse ile ConvolverNode. Master: yumuşak kompresör-limiter + soft clip.', 'Sends are post-fader. The delay is locked to the BPM (4.2 kHz low-pass in the feedback loop). Reverb: ConvolverNode with a procedural 2.4 s impulse. Master: soft compressor-limiter + soft clip.') }));
     this.refresh();
   }
 
   private strip(k: number): Strip & { el: HTMLElement } {
     const app = this.app, isSynth = k < NUM_SYNTHS;
     const mx = () => mixOf(app.project, k);
-    const fader = el('input', { type: 'range', class: 'fader', min: '0', max: '1.25', step: '0.01', 'aria-label': 'Seviye' });
+    const fader = el('input', { type: 'range', class: 'fader', min: '0', max: '1.25', step: '0.01', 'aria-label': L('Seviye', 'Level') });
     const db = el('span', { class: 'db' });
     fader.addEventListener('input', () => { mx().gain = Number(fader.value); db.textContent = `${dbText(mx().gain)} dB`; app.changed(false); });
     fader.addEventListener('dblclick', () => { mx().gain = 0.8; app.changed(); });

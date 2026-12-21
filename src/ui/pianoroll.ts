@@ -2,10 +2,12 @@
 //   click on empty grid: new note (drag to place it) · drag a note: move · drag its right edge:
 //   length · right-click or double-click: delete · left keys: audition · lower lane: velocity.
 
+import { L } from '../../anode/web/src/ui/i18n';
 import { NOTE_MAX, NOTE_MIN, SYNTH_NAMES, type Note } from '../project';
 import { App, button, el, type View } from './app';
 
-const KEYW = 46, ROWH = 14, EDGE = 6;
+const TOUCH = window.matchMedia('(pointer: coarse)').matches;
+const KEYW = 46, ROWH = TOUCH ? 22 : 14, EDGE = TOUCH ? 14 : 6;
 const BLACK = new Set([1, 3, 6, 8, 10]);
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -18,6 +20,9 @@ export class PianoRoll implements View {
   private readonly vel: HTMLCanvasElement;
   private readonly info: HTMLElement;
   private readonly lenSel: HTMLSelectElement;
+  private readonly eraseBtn: HTMLButtonElement;
+  private erase = false;
+  private erasing = false;
   private drag: Drag = null;
   private velDrag = false;
   private playhead = -1;
@@ -28,13 +33,16 @@ export class PianoRoll implements View {
   constructor(app: App, root: HTMLElement) {
     this.app = app;
     this.info = el('span');
-    this.lenSel = el('select', { 'aria-label': 'Yeni nota uzunluğu' });
-    [['1/16', 1], ['1/8', 2], ['1/4', 4], ['1/2', 8], ['1 bar', 16]].forEach(([n, v]) => this.lenSel.append(new Option(`Yeni nota: ${n}`, String(v))));
+    this.eraseBtn = button(L('Silgi', 'Erase'), () => { this.erase = !this.erase; this.eraseBtn.setAttribute('aria-pressed', String(this.erase)); }, { class: 'erase', 'aria-pressed': 'false', title: L('Açıkken: dokunulan veya üzerinden geçilen nota silinir', 'While on: notes you touch or drag over are deleted') });
+    this.lenSel = el('select', { 'aria-label': L('Yeni nota uzunluğu', 'Length of new notes') });
+    [['1/16', 1], ['1/8', 2], ['1/4', 4], ['1/2', 8], ['1 bar', 16]].forEach(([n, v]) => this.lenSel.append(new Option(`${L('Yeni nota', 'New note')}: ${n}`, String(v))));
     this.lenSel.value = '2';
     const tools = el('div', { class: 'roll-tools' }, this.info, this.lenSel,
-      button('Oktav −', () => this.transpose(-12)), button('Oktav +', () => this.transpose(12)),
-      button('Kanalı temizle', () => { this.notes().length = 0; app.changed(); }),
-      el('span', { text: 'Tıkla: nota · sürükle: taşı · sağ kenar: uzunluk · sağ tık / çift tık: sil · soldaki tuşlar: dinle' }));
+      button(L('Oktav −', 'Octave −'), () => this.transpose(-12)), button(L('Oktav +', 'Octave +'), () => this.transpose(12)),
+      button(L('Kanalı temizle', 'Clear channel'), () => { this.notes().length = 0; app.changed(); }),
+      ...(TOUCH ? [button('▲', () => this.scroll(-1), { 'aria-label': L('Yukarı kaydır', 'Scroll up') }), button('▼', () => this.scroll(1), { 'aria-label': L('Aşağı kaydır', 'Scroll down') })] : []),
+      this.eraseBtn,
+      el('span', { class: 'roll-help', text: L('Tıkla: nota · sürükle: taşı · sağ kenar: uzunluk · sağ tık / çift tık: sil · soldaki tuşlar: dinle', 'Click: note · drag: move · right edge: length · right-click / double-click: delete · keys on the left: listen') }));
     this.wrap = el('div', { class: 'roll-wrap' });
     this.canvas = el('canvas', { 'aria-label': 'Piano roll' });
     this.wrap.append(this.canvas);
@@ -102,6 +110,7 @@ export class PianoRoll implements View {
     const hit = this.hit(e);
     if (e.button === 2) { if (hit) this.remove(hit.note); return; }
     this.canvas.setPointerCapture(e.pointerId);
+    if (this.erase) { this.erasing = true; if (hit) this.remove(hit.note); return; }
     if (hit) {
       this.drag = { mode: hit.edge ? 'resize' : 'move', note: hit.note, grab: p.step - hit.note.step, startStep: hit.note.step, startNote: hit.note.note, moved: false };
     } else {
@@ -121,6 +130,7 @@ export class PianoRoll implements View {
       if (p.note !== this.heldKey && p.x < KEYW) { this.app.engine.noteOff(this.app.selected, this.heldKey); this.heldKey = p.note; this.app.engine.noteOn(this.app.selected, p.note, 0.8); this.draw(); }
       return;
     }
+    if (this.erasing) { const hit = this.hit(e); if (hit) this.remove(hit.note); return; }
     const d = this.drag;
     if (d === null) {
       const hit = this.hit(e);
@@ -143,6 +153,7 @@ export class PianoRoll implements View {
   private up(e: PointerEvent): void {
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
     if (this.heldKey >= 0) { this.app.engine.noteOff(this.app.selected, this.heldKey); this.heldKey = -1; this.draw(); return; }
+    this.erasing = false;
     const d = this.drag;
     this.drag = null;
     if (d) {
@@ -160,6 +171,8 @@ export class PianoRoll implements View {
     const list = this.notes(), i = list.indexOf(n);
     if (i >= 0) { list.splice(i, 1); this.app.changed(); }
   }
+
+  private scroll(dir: number): void { this.wrap.scrollBy({ top: dir * 8 * ROWH, behavior: 'smooth' }); }
 
   private transpose(semi: number): void {
     const list = this.notes();
@@ -191,9 +204,9 @@ export class PianoRoll implements View {
 
   refresh(): void {
     const key = `${this.app.selected}|${this.app.project.current}|${this.app.project.name}`;
+    this.info.textContent = `${SYNTH_NAMES[this.app.selected]} · ${this.pattern().name} · ${this.steps()} ${L('adım', 'steps')}`;
+    this.draw(); // sizes the canvas, so that there is something to scroll
     if (key !== this.focused && this.wrap.clientHeight > 0) { this.focused = key; this.focusNotes(); }
-    this.info.textContent = `${SYNTH_NAMES[this.app.selected]} · ${this.pattern().name} · ${this.steps()} adım`;
-    this.draw();
   }
 
   private draw(): void {

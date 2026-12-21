@@ -6,6 +6,8 @@
 // round(when * sampleRate), which it applies at that exact sample. The timer only decides what to
 // queue, never when it sounds, so timer jitter does not reach the audio.
 
+import { keepRunning } from '../../anode/web/src/audio/support';
+import { L } from '../../anode/web/src/ui/i18n';
 import workletUrl from './studio-worklet.ts?worker&url';
 import { DrumPlayer, prepareDrums } from './drums';
 import { buildMixer, type Mixer } from './mixer';
@@ -24,16 +26,11 @@ export function prefetchStudioWasm(): Promise<ArrayBuffer> {
   wasmBytes ??= fetch(STUDIO_WASM_URL).then((r) => {
     if (!r.ok) throw new Error(`studio.wasm: HTTP ${r.status}`);
     return r.arrayBuffer();
-  });
+  }).catch((e: unknown) => { wasmBytes = null; throw e; }); // a failed download can be retried
   return wasmBytes;
 }
 
-export function audioSupport(): string | null {
-  if (typeof AudioContext === 'undefined') return 'Bu tarayıcı Web Audio API desteklemiyor.';
-  if (typeof AudioWorkletNode === 'undefined') return 'Bu tarayıcı AudioWorklet desteklemiyor (veya sayfa https:// ya da localhost üzerinden açılmadı).';
-  if (typeof WebAssembly === 'undefined') return 'Bu tarayıcı WebAssembly desteklemiyor.';
-  return null;
-}
+export { audioSupport } from '../../anode/web/src/audio/support';
 
 interface PendingOff { t: number; ch: number; note: number; }
 
@@ -78,6 +75,8 @@ export class StudioEngine {
   private timeline: Timeline;
   private playing = false;
   private readonly clock = new Clock();
+  /** Clicks on every beat while playing (never exported). */
+  metronome = false;
   private scheduledUntil = 0;
   private loopStarts: number[] = [];
   private pendingOffs: PendingOff[] = [];
@@ -100,7 +99,7 @@ export class StudioEngine {
   static async start(project: Project, progress: (done: number, total: number, label: string) => void): Promise<StudioEngine> {
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const resumed = ctx.resume();
-    progress(0, 1, 'studio.wasm indiriliyor');
+    progress(0, 1, L('studio.wasm indiriliyor', 'Downloading studio.wasm'));
     const bytes = await prefetchStudioWasm();
     await ctx.audioWorklet.addModule(workletUrl);
     const node = new AudioWorkletNode(ctx, 'anode-studio', { numberOfInputs: 0, numberOfOutputs: NUM_SYNTHS, outputChannelCount: [2, 2, 2] });
@@ -114,19 +113,20 @@ export class StudioEngine {
     });
     const total = meta.tableNames.length - 1;
     for (let i = 0; i < total; i++) {
-      progress(i, total + 1, `Ortak wavetable ${i + 1}/${total}: ${meta.tableNames[i]}`);
+      progress(i, total + 1, `${L('Ortak wavetable', 'Shared wavetable')} ${i + 1}/${total}: ${meta.tableNames[i]}`);
       await new Promise<void>((resolve) => {
         node.port.onmessage = (e: MessageEvent<FromStudioWorklet>) => { if (e.data.type === 'table-built') resolve(); };
         const msg: ToStudioWorklet = { type: 'build-table', index: i };
         node.port.postMessage(msg);
       });
     }
-    progress(total, total + 1, 'Davul kiti sentezleniyor');
+    progress(total, total + 1, L('Davul kiti sentezleniyor', 'Synthesising the drum kit'));
     await new Promise((r) => setTimeout(r, 0));
     prepareDrums(ctx, project.kit, project.drums.map((d) => d.sound));
     const engine = new StudioEngine(ctx, node, meta, project);
-    progress(total + 1, total + 1, 'Hazır');
+    progress(total + 1, total + 1, L('Hazır', 'Ready'));
     await resumed;
+    keepRunning(ctx);
     return engine;
   }
 
@@ -173,6 +173,9 @@ export class StudioEngine {
 
   noteOn(ch: number, note: number, velocity = 0.8): void { this.send({ type: 'note-on', ch, note, velocity }); }
   noteOff(ch: number, note: number): void { this.send({ type: 'note-off', ch, note }); }
+  controller(ch: number, cc: number, value: number): void { this.send({ type: 'cc', ch, cc, value }); }
+  pitchBend(ch: number, value: number): void { this.send({ type: 'bend', ch, value }); }
+  pressure(ch: number, value: number): void { this.send({ type: 'pressure', ch, value }); }
   panic(): void { this.stop(); this.send({ type: 'panic' }); this.drums.stopAll(); }
   installUserTable(ch: number, osc: number, samples: Float32Array): void { this.send({ type: 'user-table', ch, osc, samples }, [samples.buffer]); }
 
@@ -220,14 +223,39 @@ export class StudioEngine {
 
   /** Current pattern / step under the playhead (what is being heard), or null when stopped. */
   position(): { pattern: number; slot: number; step: number; segment: number } | null {
+    const t = this.heardTime();
+    if (t === null) return null;
+    const pos = positionAt(this.timeline, t);
+    return { pattern: pos.segment.pattern, slot: pos.segment.slot, step: pos.step, segment: pos.index };
+  }
+
+  /** Where a note played by hand right now falls: the pattern being heard and the exact position in
+      steps (0 ... length, not rounded). Null when stopped. */
+  heardStep(): { pattern: number; step: number; length: number } | null {
+    const t = this.heardTime();
+    if (t === null) return null;
+    const { segment } = positionAt(this.timeline, t);
+    return { pattern: segment.pattern, step: (t - segment.t) / this.timeline.stepDur, length: segment.steps };
+  }
+
+  private heardTime(): number | null {
     if (!this.playing) return null;
     const heard = this.ctx.currentTime - (this.ctx.outputLatency || 0) - (this.ctx.baseLatency || 0);
     let base = this.loopStarts[0];
     for (const s of this.loopStarts) if (s <= heard) base = s;
     const t = heard - base;
     if (t < 0) return null;
-    const pos = positionAt(this.timeline, t % this.timeline.length);
-    return { pattern: pos.segment.pattern, slot: pos.segment.slot, step: pos.step, segment: pos.index };
+    return t % this.timeline.length;
+  }
+
+  private click(when: number, accent: boolean): void {
+    const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+    osc.frequency.value = accent ? 1760 : 1175;
+    g.gain.setValueAtTime(accent ? 0.25 : 0.15, when);
+    g.gain.exponentialRampToValueAtTime(0.001, when + 0.045);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(when);
+    osc.stop(when + 0.05);
   }
 
   private trimLoopStarts(): void {
@@ -278,6 +306,10 @@ export class StudioEngine {
             if (i >= 0) this.pendingOffs.splice(i, 1);
           }
         }
+      }
+      if (this.metronome) for (const s of tl.segments) for (let q = 0; q < s.steps; q += 4) {
+        const when = base + s.t + q * tl.stepDur;
+        if (when >= from && when < to) this.click(when, q % 16 === 0);
       }
       this.scheduledUntil = to;
       if (to >= loopEnd) { this.loopStarts.push(loopEnd); this.trimLoopStarts(); }

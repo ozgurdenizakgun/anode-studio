@@ -14,6 +14,9 @@ export type ToStudioWorklet =
   | { type: 'max-voices'; ch: number; value: number }
   | { type: 'note-on'; ch: number; note: number; velocity: number }
   | { type: 'note-off'; ch: number; note: number }
+  | { type: 'cc'; ch: number; cc: number; value: number }
+  | { type: 'bend'; ch: number; value: number }
+  | { type: 'pressure'; ch: number; value: number }
   | { type: 'events'; list: FrameEvent[] }
   | { type: 'stop' }
   | { type: 'panic' }

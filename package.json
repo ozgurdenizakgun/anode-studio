@@ -1,7 +1,7 @@
 {
   "name": "anode-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Anode Studio: a browser groovebox with three Anode synth engines (WebAssembly), procedural drums, piano roll, mixer and song mode.",
   "license": "AGPL-3.0-only",
@@ -11,10 +11,16 @@
     "prebuild": "node -e \"try{require('fs').accessSync('public/studio.wasm')}catch{console.error('public/studio.wasm is missing: run npm run wasm first (needs Emscripten)');process.exit(1)}\"",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "bench": "node dsp/bench-studio.mjs"
+    "bench": "node dsp/bench-studio.mjs",
+    "test": "vitest run tests/unit",
+    "test:browser": "playwright test",
+    "zip": "bash offline/make_zip.sh"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }

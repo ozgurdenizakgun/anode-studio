@@ -4,12 +4,14 @@
 //   3. an OfflineAudioContext (48 kHz, stereo) plays those arrays and the drums through the same
 //      mixer graph (fader, pan, mute/solo, Delay, Reverb, limiter);
 //   4. the result is written as 16-bit (TPDF dither) or 24-bit PCM.
+// Stems repeat step 3 once per channel.
 
-import { DrumPlayer, prepareDrums } from './drums';
+import { L } from '../../anode/web/src/ui/i18n';
+import { DRUM_NAMES, DrumPlayer, prepareDrums } from './drums';
 import type { ExportChannel, FromExportWorker, ToExportWorker } from './export-worker';
 import { buildMixer } from './mixer';
 import type { FrameEvent } from './protocol';
-import { NUM_SYNTHS, type Project } from '../project';
+import { NUM_CHANNELS, NUM_SYNTHS, SYNTH_NAMES, audible, type Project } from '../project';
 import { buildTimeline } from '../timeline';
 
 export const EXPORT_RATE = 48000;
@@ -17,40 +19,40 @@ const TAIL_SECONDS = 2.5;
 
 export interface ExportResult { blob: Blob; seconds: number; synthMs: number; mixMs: number; peak: number; }
 
-export async function renderProject(
-  p: Project, wasm: ArrayBuffer, values: number[][], userTables: (Float32Array | null)[][],
-  bits: 16 | 24, progress: (stage: string, done: number) => void,
-): Promise<ExportResult> {
-  const tl = buildTimeline(p);
-  const seconds = tl.length + TAIL_SECONDS;
-  const frames = Math.ceil(seconds * EXPORT_RATE);
-  const events: FrameEvent[] = tl.notes.map((n) => ({ frame: Math.round(n.t * EXPORT_RATE), ch: n.ch, on: n.on, note: n.note, vel: n.vel }));
+type Progress = (stage: string, done: number) => void;
+export interface ExportInput { project: Project; wasm: ArrayBuffer; values: number[][]; userTables: (Float32Array | null)[][]; }
 
-  // 1-2. synths in a Worker
-  progress('Anode kanalları render ediliyor', 0);
-  const channels: ExportChannel[] = p.synths.map((s, ch) => ({ values: values[ch], maxVoices: s.maxVoices, userTables: userTables[ch].map((t) => (t ? t.slice() : null)) }));
-  const synth = await new Promise<{ out: Float32Array[]; ms: number }>((resolve, reject) => {
+/** Steps 1-2: every Anode channel as stereo Float32Arrays [bassL, bassR, chordsL, ...]. */
+async function renderSynths(x: ExportInput, frames: number, progress: Progress): Promise<{ out: Float32Array[]; ms: number }> {
+  const p = x.project, stage = L('Anode kanalları render ediliyor', 'Rendering the Anode channels');
+  const events: FrameEvent[] = buildTimeline(p).notes.map((n) => ({ frame: Math.round(n.t * EXPORT_RATE), ch: n.ch, on: n.on, note: n.note, vel: n.vel }));
+  progress(stage, 0);
+  const channels: ExportChannel[] = p.synths.map((s, ch) => ({ values: x.values[ch], maxVoices: s.maxVoices, userTables: x.userTables[ch].map((t) => (t ? t.slice() : null)) }));
+  return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./export-worker.ts', import.meta.url), { type: 'module' });
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || 'export worker failed')); };
     worker.onmessage = (e: MessageEvent<FromExportWorker>) => {
       const m = e.data;
-      if (m.type === 'progress') progress('Anode kanalları render ediliyor', m.done);
+      if (m.type === 'progress') progress(stage, m.done);
       else if (m.type === 'done') { worker.terminate(); resolve(m); }
       else { worker.terminate(); reject(new Error(m.message)); }
     };
-    const msg: ToExportWorker = { type: 'render', wasm: wasm.slice(0), sampleRate: EXPORT_RATE, frames, bpm: p.bpm, channels, events };
+    const msg: ToExportWorker = { type: 'render', wasm: x.wasm.slice(0), sampleRate: EXPORT_RATE, frames, bpm: p.bpm, channels, events };
     worker.postMessage(msg, [msg.wasm, ...channels.flatMap((c) => c.userTables.filter((t): t is Float32Array => t !== null).map((t) => t.buffer))]);
   });
+}
 
-  // 3. mix offline
-  progress('Davullar ve efektler miksleniyor', 0);
-  const t0 = performance.now();
+/** Step 3: the mixer graph on an OfflineAudioContext. `only` renders one channel (mixer order)
+    with its own delay and reverb, before the master limiter. */
+async function mixDown(p: Project, synths: Float32Array[], frames: number, only: number | null = null): Promise<AudioBuffer> {
+  const tl = buildTimeline(p);
   const off = new OfflineAudioContext({ numberOfChannels: 2, length: frames, sampleRate: EXPORT_RATE });
-  const mixer = buildMixer(off, p, false);
+  const mixer = buildMixer(off, p, false, only !== null);
   for (let ch = 0; ch < NUM_SYNTHS; ch++) {
+    if (only !== null && only !== ch) continue;
     const b = off.createBuffer(2, frames, EXPORT_RATE);
-    b.copyToChannel(synth.out[2 * ch] as Float32Array<ArrayBuffer>, 0);
-    b.copyToChannel(synth.out[2 * ch + 1] as Float32Array<ArrayBuffer>, 1);
+    b.copyToChannel(synths[2 * ch] as Float32Array<ArrayBuffer>, 0);
+    b.copyToChannel(synths[2 * ch + 1] as Float32Array<ArrayBuffer>, 1);
     const src = off.createBufferSource();
     src.buffer = b;
     src.connect(mixer.inputs[ch]);
@@ -58,16 +60,49 @@ export async function renderProject(
   }
   prepareDrums(off, p.kit, p.drums.map((d) => d.sound));
   const drums = new DrumPlayer(off);
-  for (const d of tl.drums) drums.play(mixer.inputs[NUM_SYNTHS + d.ch], d.t, d.ch, p.kit, p.drums[d.ch], d.vel);
-  const rendered = await off.startRendering();
-  const mixMs = performance.now() - t0;
+  for (const d of tl.drums)
+    // both hats are always played: a closed hat cuts the open hat off, in the stem as in the mix
+    if (only === null || only === NUM_SYNTHS + d.ch || (only === NUM_SYNTHS + OPEN_HAT && d.ch === CLOSED_HAT))
+      drums.play(only === null || only === NUM_SYNTHS + d.ch ? mixer.inputs[NUM_SYNTHS + d.ch] : off.createGain(), d.t, d.ch, p.kit, p.drums[d.ch], d.vel);
+  return off.startRendering();
+}
 
-  // 4. encode
-  progress('WAV yazılıyor', 1);
-  const L = rendered.getChannelData(0), R = rendered.getChannelData(1);
+const CLOSED_HAT = 3, OPEN_HAT = 4;
+const framesOf = (p: Project) => Math.ceil((buildTimeline(p).length + TAIL_SECONDS) * EXPORT_RATE);
+const channelsOf = (b: AudioBuffer) => [b.getChannelData(0), b.getChannelData(1)];
+
+function peakOf(ch: Float32Array[]): number {
   let peak = 0;
-  for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
-  return { blob: encodeWav([L, R], EXPORT_RATE, bits), seconds, synthMs: synth.ms, mixMs, peak };
+  for (const c of ch) for (let i = 0; i < c.length; i++) peak = Math.max(peak, Math.abs(c[i]));
+  return peak;
+}
+
+export async function renderProject(x: ExportInput, bits: 16 | 24, progress: Progress): Promise<ExportResult> {
+  const frames = framesOf(x.project);
+  const synth = await renderSynths(x, frames, progress);
+  progress(L('Davullar ve efektler miksleniyor', 'Mixing drums and effects'), 0);
+  const t0 = performance.now();
+  const ch = channelsOf(await mixDown(x.project, synth.out, frames));
+  const mixMs = performance.now() - t0;
+  progress(L('WAV yazılıyor', 'Writing the WAV'), 1);
+  return { blob: encodeWav(ch, EXPORT_RATE, bits), seconds: frames / EXPORT_RATE, synthMs: synth.ms, mixMs, peak: peakOf(ch) };
+}
+
+/** One 24-bit file per channel that is audible and plays something. Each has its fader, pan and
+    effects but no master limiter, so together they add up to the mix before the limiter. */
+export async function renderStems(x: ExportInput, progress: Progress): Promise<{ name: string; data: Blob; peak: number }[]> {
+  const p = x.project, tl = buildTimeline(p), frames = framesOf(p);
+  const used = Array.from({ length: NUM_CHANNELS }, (_, k) => k).filter((k) => audible(p, k) && (k < NUM_SYNTHS ? tl.notes.some((n) => n.ch === k) : tl.drums.some((d) => d.ch === k - NUM_SYNTHS)));
+  if (used.length === 0) throw new Error(L('Duyulan ve nota içeren kanal yok.', 'No audible channel has any notes.'));
+  const synth = await renderSynths(x, frames, progress);
+  const files: { name: string; data: Blob; peak: number }[] = [];
+  for (const [i, k] of used.entries()) {
+    const name = k < NUM_SYNTHS ? SYNTH_NAMES[k] : DRUM_NAMES[k - NUM_SYNTHS];
+    progress(name, i / used.length);
+    const ch = channelsOf(await mixDown(p, synth.out, frames, k));
+    files.push({ name: `${String(k + 1).padStart(2, '0')}-${name.replace(/[^A-Za-z0-9]+/g, '-')}.wav`, data: encodeWav(ch, EXPORT_RATE, 24), peak: peakOf(ch) });
+  }
+  return files;
 }
 
 export function encodeWav(ch: Float32Array[], rate: number, bits: 16 | 24): Blob {

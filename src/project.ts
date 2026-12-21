@@ -1,6 +1,7 @@
 // Anode Studio project model: 3 Anode synth channels + 6 stock drum channels, 8 patterns of 1 or
-// 2 bars, a 16-slot song chain, a mixer. Plain JSON (Save / Load / localStorage).
+// 2 bars, a 16-slot song chain, a mixer. Plain JSON (Save / Load / autosave).
 
+import { L } from '../anode/web/src/ui/i18n';
 import { KIT_DEFAULTS, LIBRARY, NUM_DRUMS } from './audio/drums';
 
 export const SYNTH_NAMES = ['Bass', 'Chords', 'Lead'] as const;
@@ -24,9 +25,13 @@ export interface Pattern {
   notes: Note[][];
 }
 export interface Mix { gain: number; pan: number; mute: boolean; solo: boolean; delay: number; reverb: number; }
-export interface SynthChannel { presetName: string; values: number[] | null; maxVoices: number; mix: Mix; }
+/** A user wavetable's source: mono 16-bit PCM (little endian, base64), at most 64 x 2048 samples.
+    The mipmapped table is rebuilt from it when the project is loaded. Treated as immutable. */
+export interface UserTable { name: string; pcm: string; }
+/** `tables` (Osc A, Osc B) was added in v1.1; files without it load with no user tables. */
+export interface SynthChannel { presetName: string; values: number[] | null; maxVoices: number; mix: Mix; tables: (UserTable | null)[]; }
 export interface DrumChannel { sound: number; pitch: number; decay: number; mix: Mix; }
-export interface Master { gain: number; delayDiv: 0 | 1 | 2; delayFeedback: number; delayReturn: number; reverbReturn: number; }
+export interface Master { gain: number; delayDiv: number; delayFeedback: number; delayReturn: number; reverbReturn: number; }
 export interface Project {
   format: 'anode-studio';
   version: 1;
@@ -43,7 +48,9 @@ export interface Project {
   master: Master;
 }
 
-export const DELAY_DIVS = [{ name: '1/8', beats: 0.5 }, { name: '3/16', beats: 0.75 }, { name: '1/4', beats: 1 }] as const;
+export const DELAY_DIVS = [{ name: '1/8', beats: 0.5 }, { name: '3/16', beats: 0.75 }, { name: '1/4', beats: 1 },
+  // added in v1.1, at the end: the index is what a project file stores
+  { name: '1/16', beats: 0.25 }, { name: '1/8T', beats: 1 / 3 }, { name: '1/4T', beats: 2 / 3 }, { name: '3/8', beats: 1.5 }, { name: '1/2', beats: 2 }] as const;
 
 const mix = (gain = 0.8, pan = 0, delay = 0, reverb = 0): Mix => ({ gain, pan, mute: false, solo: false, delay, reverb });
 
@@ -53,10 +60,10 @@ export function emptyPattern(name: string, length: 16 | 32 = 16): Pattern {
 
 export function emptyProject(): Project {
   return {
-    format: 'anode-studio', version: 1, name: 'Yeni proje', bpm: 120, swing: 50, kit: 0, mode: 'pattern', current: 0,
+    format: 'anode-studio', version: 1, name: L('Yeni proje', 'New project'), bpm: 120, swing: 50, kit: 0, mode: 'pattern', current: 0,
     patterns: Array.from({ length: NUM_PATTERNS }, (_, i) => emptyPattern(`P${i + 1}`)),
     song: new Array<number | null>(SONG_SLOTS).fill(null),
-    synths: SYNTH_NAMES.map((_, i) => ({ presetName: 'Init', values: null, maxVoices: DEFAULT_VOICES[i], mix: mix(0.75) })),
+    synths: SYNTH_NAMES.map((_, i) => ({ presetName: 'Init', values: null, maxVoices: DEFAULT_VOICES[i], mix: mix(0.75), tables: [null, null] })),
     drums: KIT_DEFAULTS[0].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.8) })),
     master: { gain: 0.85, delayDiv: 1, delayFeedback: 0.35, delayReturn: 0.6, reverbReturn: 0.7 },
   };
@@ -81,10 +88,17 @@ function cleanMix(m: unknown, d: Mix): Mix {
   return { gain: num(o.gain, 0, 1.25, d.gain), pan: num(o.pan, -1, 1, d.pan), mute: bool(o.mute), solo: bool(o.solo), delay: num(o.delay, 0, 1, d.delay), reverb: num(o.reverb, 0, 1, d.reverb) };
 }
 
+const MAX_PCM_CHARS = Math.ceil((64 * 2048 * 2) / 3) * 4;
+function cleanTable(t: unknown): UserTable | null {
+  const o = (t ?? {}) as Partial<UserTable>;
+  if (typeof o.pcm !== 'string' || o.pcm.length < 24 || o.pcm.length > MAX_PCM_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.pcm)) return null;
+  return { name: typeof o.name === 'string' ? o.name.slice(0, 80) : 'User WAV', pcm: o.pcm };
+}
+
 /** Accepts any parsed JSON, returns a complete, legal project (throws if it is not a Studio file). */
 export function cleanProject(raw: unknown): Project {
   const r = raw as Partial<Project> | null;
-  if (r === null || typeof r !== 'object' || r.format !== 'anode-studio') throw new Error('Bu bir Anode Studio proje dosyası değil.');
+  if (r === null || typeof r !== 'object' || r.format !== 'anode-studio') throw new Error(L('Bu bir Anode Studio proje dosyası değil.', 'This is not an Anode Studio project file.'));
   const base = emptyProject();
   const p: Project = {
     ...base,
@@ -115,6 +129,7 @@ export function cleanProject(raw: unknown): Project {
       values: Array.isArray(s.values) && s.values.every((v) => typeof v === 'number' && Number.isFinite(v)) ? [...s.values] : null,
       maxVoices: Math.round(num(s.maxVoices, 1, 12, d.maxVoices)),
       mix: cleanMix(s.mix, d.mix),
+      tables: [0, 1].map((o) => cleanTable(s.tables?.[o])),
     };
   });
   p.drums = base.drums.map((d, i) => {
@@ -124,7 +139,7 @@ export function cleanProject(raw: unknown): Project {
   const m = (r.master ?? {}) as Partial<Master>;
   p.master = {
     gain: num(m.gain, 0, 1.25, base.master.gain),
-    delayDiv: (Math.round(num(m.delayDiv, 0, 2, 1)) as 0 | 1 | 2),
+    delayDiv: Math.round(num(m.delayDiv, 0, DELAY_DIVS.length - 1, 1)),
     delayFeedback: num(m.delayFeedback, 0, 0.85, base.master.delayFeedback),
     delayReturn: num(m.delayReturn, 0, 1, base.master.delayReturn),
     reverbReturn: num(m.reverbReturn, 0, 1, base.master.reverbReturn),
@@ -157,9 +172,9 @@ function starterTrap(): Project {
   p.name = 'Trap Gecesi'; p.bpm = 140; p.swing = 52; p.kit = 0;
   p.drums = KIT_DEFAULTS[0].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.8) }));
   p.drums[0].mix.gain = 0.9; p.drums[3].mix.gain = 0.55; p.drums[4].mix.gain = 0.5; p.drums[2].mix.reverb = 0.25; p.drums[5].mix.delay = 0.3;
-  p.synths[0] = { presetName: 'Sub 808', values: null, maxVoices: 2, mix: mix(0.8) };
-  p.synths[1] = { presetName: 'Dark Choir', values: null, maxVoices: 6, mix: mix(0.5, 0, 0.15, 0.45) };
-  p.synths[2] = { presetName: 'Glass Pluck', values: null, maxVoices: 4, mix: mix(0.55, 0.15, 0.4, 0.3) };
+  p.synths[0] = { presetName: 'Sub 808', values: null, maxVoices: 2, mix: mix(0.8), tables: [null, null] };
+  p.synths[1] = { presetName: 'Dark Choir', values: null, maxVoices: 6, mix: mix(0.5, 0, 0.15, 0.45), tables: [null, null] };
+  p.synths[2] = { presetName: 'Glass Pluck', values: null, maxVoices: 4, mix: mix(0.55, 0.15, 0.4, 0.3), tables: [null, null] };
   // C minor: Cm | Ab | Fm | G
   const chords = [...chord(0, 16, [60, 63, 67]), ...chord(16, 16, [56, 60, 63])];
   const chords2 = [...chord(0, 16, [53, 56, 60]), ...chord(16, 16, [55, 59, 62])];
@@ -182,9 +197,9 @@ function starterHouse(): Project {
   p.name = '909 Ev Partisi'; p.bpm = 124; p.swing = 56; p.kit = 1;
   p.drums = KIT_DEFAULTS[1].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.8) }));
   p.drums[0].mix.gain = 0.95; p.drums[2].mix.reverb = 0.35; p.drums[3].mix.gain = 0.5; p.drums[4].mix.gain = 0.55; p.drums[5].mix.pan = -0.3; p.drums[5].mix.delay = 0.35;
-  p.synths[0] = { presetName: 'Rubber Bass', values: null, maxVoices: 2, mix: mix(0.7) };
-  p.synths[1] = { presetName: 'Electric Keys', values: null, maxVoices: 6, mix: mix(0.5, -0.1, 0.25, 0.4) };
-  p.synths[2] = { presetName: 'Saw Pluck', values: null, maxVoices: 4, mix: mix(0.45, 0.2, 0.45, 0.3) };
+  p.synths[0] = { presetName: 'Rubber Bass', values: null, maxVoices: 2, mix: mix(0.7), tables: [null, null] };
+  p.synths[1] = { presetName: 'Electric Keys', values: null, maxVoices: 6, mix: mix(0.5, -0.1, 0.25, 0.4), tables: [null, null] };
+  p.synths[2] = { presetName: 'Saw Pluck', values: null, maxVoices: 4, mix: mix(0.45, 0.2, 0.45, 0.3), tables: [null, null] };
   // A minor: Am7 | Fmaj7 | Dm7 | Em7, offbeat stabs
   const stab = (step: number, notes: number[]) => chord(step, 2, notes, 0.65);
   const keys = [...stab(2, [57, 60, 64, 67]), ...stab(6, [57, 60, 64, 67]), ...stab(10, [57, 60, 64, 67]), ...stab(13, [57, 60, 64, 67]),
@@ -209,9 +224,9 @@ function starterLofi(): Project {
   p.name = 'Lo-Fi Toz'; p.bpm = 84; p.swing = 63; p.kit = 2;
   p.drums = KIT_DEFAULTS[2].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.8) }));
   p.drums[0].mix.gain = 0.9; p.drums[1].mix.reverb = 0.2; p.drums[3].mix.gain = 0.5; p.drums[4].mix.gain = 0.45; p.drums[5].mix.gain = 0.5;
-  p.synths[0] = { presetName: 'Deep Sine Sub', values: null, maxVoices: 2, mix: mix(0.75) };
-  p.synths[1] = { presetName: 'Soft Piano', values: null, maxVoices: 6, mix: mix(0.55, -0.1, 0.1, 0.5) };
-  p.synths[2] = { presetName: 'Kalimba', values: null, maxVoices: 4, mix: mix(0.45, 0.25, 0.35, 0.45) };
+  p.synths[0] = { presetName: 'Deep Sine Sub', values: null, maxVoices: 2, mix: mix(0.75), tables: [null, null] };
+  p.synths[1] = { presetName: 'Soft Piano', values: null, maxVoices: 6, mix: mix(0.55, -0.1, 0.1, 0.5), tables: [null, null] };
+  p.synths[2] = { presetName: 'Kalimba', values: null, maxVoices: 4, mix: mix(0.45, 0.25, 0.35, 0.45), tables: [null, null] };
   // Fmaj7 | Em7 | Dm7 | Cmaj7
   const keys = [...chord(0, 15, [53, 57, 60, 64], 0.6), ...chord(16, 15, [52, 55, 59, 62], 0.6)];
   const keys2 = [...chord(0, 15, [50, 53, 57, 60], 0.6), ...chord(16, 15, [48, 52, 55, 59], 0.6)];

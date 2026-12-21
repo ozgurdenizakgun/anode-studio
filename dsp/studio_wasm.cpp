@@ -258,6 +258,7 @@ EMSCRIPTEN_KEEPALIVE void studio_note_off (int c, int note, int offset)         
 EMSCRIPTEN_KEEPALIVE void studio_all_notes_off (int c, int offset)                     { pushEvent (c, dsp::MidiEvent::allNotesOff, 0, 0.0f, offset); }
 EMSCRIPTEN_KEEPALIVE void studio_controller (int c, int cc, float v)                   { pushEvent (c, dsp::MidiEvent::controller, cc, dsp::clampTo (v, 0.0f, 1.0f), 0); }
 EMSCRIPTEN_KEEPALIVE void studio_pitch_bend (int c, float v)                           { pushEvent (c, dsp::MidiEvent::pitchBend, 0, dsp::clampTo (v, -1.0f, 1.0f), 0); }
+EMSCRIPTEN_KEEPALIVE void studio_pressure (int c, float v)                             { pushEvent (c, dsp::MidiEvent::channelPressure, 0, dsp::clampTo (v, 0.0f, 1.0f), 0); }
 
 /** Panic on every channel: drop queued events, sustain off, All Sound Off (hard stop). */
 EMSCRIPTEN_KEEPALIVE void studio_panic()
