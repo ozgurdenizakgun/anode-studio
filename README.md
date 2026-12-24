@@ -52,7 +52,7 @@ macOS asks once under System Settings → Privacy & Security.
 - **Sample-accurate timing.** A lookahead scheduler stamps every note with a frame number, applied at
   that sample inside the AudioWorklet block. Playback and all exports read the same timeline
   (`src/timeline.ts`).
-- **Small.** `studio.wasm` is 152 kB (66 kB gzip). No frameworks.
+- **Small.** `studio.wasm` is 203 kB (76 kB gzip). No frameworks.
 
 ## Measured
 
