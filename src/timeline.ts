@@ -4,7 +4,8 @@
 import { NUM_DRUMS } from './audio/drums';
 import { NUM_SYNTHS, type Project } from './project';
 
-export interface DrumHit { t: number; ch: number; vel: number; }
+/** `take` counts the hits of its channel, so live sounds alternate the same way live and in the export. */
+export interface DrumHit { t: number; ch: number; vel: number; take: number; }
 export interface NoteEvent { t: number; ch: number; on: boolean; note: number; vel: number; }
 export interface Segment { t: number; pattern: number; slot: number; steps: number; }
 export interface Timeline { length: number; stepDur: number; drums: DrumHit[]; notes: NoteEvent[]; segments: Segment[]; }
@@ -30,6 +31,7 @@ export function swingOffset(step: number, swing: number, stepDur: number): numbe
 export function buildTimeline(p: Project): Timeline {
   const stepDur = stepDuration(p.bpm);
   const drums: DrumHit[] = [], notes: NoteEvent[] = [], segments: Segment[] = [];
+  const taken = new Array<number>(NUM_DRUMS).fill(0);
   let t0 = 0;
   for (const { pattern, slot } of arrangement(p)) {
     const pat = p.patterns[pattern];
@@ -39,7 +41,7 @@ export function buildTimeline(p: Project): Timeline {
     for (let ch = 0; ch < NUM_DRUMS; ch++)
       for (let s = 0; s < len; s++) {
         const v = pat.drums[ch][s];
-        if (v > 0) drums.push({ t: t0 + s * stepDur + swingOffset(s, p.swing, stepDur), ch, vel: v === 2 ? 1 : 0.72 });
+        if (v > 0) drums.push({ t: t0 + s * stepDur + swingOffset(s, p.swing, stepDur), ch, vel: v === 2 ? 1 : 0.72, take: taken[ch]++ });
       }
     for (let ch = 0; ch < NUM_SYNTHS; ch++)
       for (const nt of pat.notes[ch]) {

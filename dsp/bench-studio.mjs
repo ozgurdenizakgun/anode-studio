@@ -60,6 +60,20 @@ console.log(`anode.wasm (single engine) heap end after tables: ${MiB(probeA)} Mi
 const SL = s.studio_alloc(BLOCK * 4), SR_ = s.studio_alloc(BLOCK * 4);
 const AL = a.anode_alloc(BLOCK * 4), AR = a.anode_alloc(BLOCK * 4);
 const fS = () => new Float32Array(s.memory.buffer), fA = () => new Float32Array(a.memory.buffer);
+// instrument presets bring a wavetable for the "User WAV" slot: install it on both sides
+const monoA = a.anode_alloc(a.anode_instrument_length() * 4), monoS = s.studio_alloc(s.studio_instrument_length() * 4);
+function installInstrument(c, p) {
+  for (const osc of [0, 1]) {
+    const t = a.anode_preset_table(p, osc), n = a.anode_instrument_length();
+    if (t !== s.studio_preset_table(p, osc)) throw new Error(`preset ${p}: different instrument tables`);
+    if (t < 0) continue;
+    a.anode_instrument_frames(t, monoA); a.anode_import_wav(monoA, n, osc);
+    s.studio_instrument_frames(t, monoS); s.studio_import_build(monoS, n);
+    const count = s.studio_table_float_count(), from = s.studio_import_result() >> 2, to = s.studio_user_table_target(c, osc) >> 2;
+    fS().copyWithin(to, from, from + count);
+    s.studio_user_table_commit(c, osc);
+  }
+}
 const blocks = (sec) => Math.round((sec * SR) / BLOCK);
 
 {
@@ -71,7 +85,7 @@ const blocks = (sec) => Math.round((sec * SR) / BLOCK);
   for (let p = 0; p < a.anode_preset_count(); p++) {
     a.anode_panic(); s.studio_panic();
     for (let i = 0; i < blocks(0.3); i++) { a.anode_process(AL, AR, BLOCK); s.studio_process(C, SL, SR_, BLOCK); }
-    a.anode_load_preset(p); s.studio_load_preset(C, p);
+    a.anode_load_preset(p); installInstrument(C, p); s.studio_load_preset(C, p);
     let maxDiff = 0;
     for (let i = 0; i < blocks(2.5); i++) {
       if (i === 2) { chord.forEach((k, j) => { a.anode_note_on(k, 0.8); s.studio_note_on(C, k, 0.8, 0); }); }

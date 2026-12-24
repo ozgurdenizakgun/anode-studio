@@ -27,13 +27,36 @@ export function decodeTable(t: UserTable): Float32Array {
   return out;
 }
 
-/** Builds the playable table in a Worker, so neither the page nor the audio thread stalls. */
-export function buildTable(wasm: ArrayBuffer, t: UserTable): Promise<{ frames: number; samples: Float32Array }> {
+function inWorker(msg: ToStudioImport, transfer: Transferable[]): Promise<FromStudioImport> {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./import-worker.ts', import.meta.url), { type: 'module' });
     w.onerror = (ev) => { w.terminate(); reject(new Error(ev.message || 'import worker')); };
-    w.onmessage = (ev: MessageEvent<FromStudioImport>) => { w.terminate(); if (ev.data.type === 'built') resolve(ev.data); else reject(new Error(ev.data.message)); };
-    const msg: ToStudioImport = { type: 'build', wasm: wasm.slice(0), mono: decodeTable(t) };
-    w.postMessage(msg, [msg.wasm, msg.mono.buffer]);
+    w.onmessage = (ev: MessageEvent<FromStudioImport>) => { w.terminate(); if (ev.data.type === 'failed') reject(new Error(ev.data.message)); else resolve(ev.data); };
+    w.postMessage(msg, transfer);
   });
+}
+
+/** Builds the playable table in a Worker, so neither the page nor the audio thread stalls. */
+export async function buildTable(wasm: ArrayBuffer, t: UserTable): Promise<{ frames: number; samples: Float32Array }> {
+  const msg = { type: 'build' as const, wasm: wasm.slice(0), mono: decodeTable(t) };
+  const m = await inWorker(msg, [msg.wasm, msg.mono.buffer]);
+  if (m.type !== 'built') throw new Error('import worker');
+  return m;
+}
+
+const instruments = new Map<number, Promise<UserTable>>();
+/** The instrument wavetable of a factory preset, in the form a project stores: the file then also
+    opens in versions that do not know the preset. */
+export function instrumentTable(wasm: ArrayBuffer, index: number, name: string): Promise<UserTable> {
+  let t = instruments.get(index);
+  if (t === undefined) {
+    const copy = wasm.slice(0);
+    t = inWorker({ type: 'instrument', wasm: copy, index }, [copy]).then((m) => {
+      if (m.type !== 'frames') throw new Error('import worker');
+      return encodeTable(name, m.mono);
+    });
+    t.catch(() => instruments.delete(index));
+    instruments.set(index, t);
+  }
+  return t;
 }

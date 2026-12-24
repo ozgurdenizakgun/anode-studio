@@ -63,7 +63,7 @@ async function mixDown(p: Project, synths: Float32Array[], frames: number, only:
   for (const d of tl.drums)
     // both hats are always played: a closed hat cuts the open hat off, in the stem as in the mix
     if (only === null || only === NUM_SYNTHS + d.ch || (only === NUM_SYNTHS + OPEN_HAT && d.ch === CLOSED_HAT))
-      drums.play(only === null || only === NUM_SYNTHS + d.ch ? mixer.inputs[NUM_SYNTHS + d.ch] : off.createGain(), d.t, d.ch, p.kit, p.drums[d.ch], d.vel);
+      drums.play(only === null || only === NUM_SYNTHS + d.ch ? mixer.inputs[NUM_SYNTHS + d.ch] : off.createGain(), d.t, d.ch, p.kit, p.drums[d.ch], d.vel, d.take);
   return off.startRendering();
 }
 

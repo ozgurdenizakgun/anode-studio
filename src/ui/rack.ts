@@ -4,7 +4,7 @@
 // the Synth panel and the computer keyboard.
 
 import { L } from '../../anode/web/src/ui/i18n';
-import { DRUM_NAMES, KIT_DEFAULTS, KIT_NAMES, LIBRARY, NUM_DRUMS, prepareDrums } from '../audio/drums';
+import { DRUM_NAMES, KIT_DEFAULTS, KIT_NAMES, LIBRARY, LIVE_FROM, NUM_DRUMS, prepareDrums } from '../audio/drums';
 import { NUM_PATTERNS, NUM_SYNTHS, SYNTH_NAMES, VEL_ACCENT, VEL_NORMAL, mixOf, type Project } from '../project';
 import { App, button, el, mini, panText, pct, type View } from './app';
 import { loadPresetInto, presetSelect } from './presets';
@@ -92,7 +92,8 @@ export class Rack implements View {
       minisEl.append(vol.el, pan.el); minis.push(vol, pan);
     } else {
       const sel = el('select', { 'aria-label': `${DRUM_NAMES[d]} ${L('sesi', 'sound')}` });
-      LIBRARY[d].forEach((s, i) => sel.append(new Option(`${i + 1}. ${s.name}`, String(i))));
+      const groups = [L('Davul makinesi', 'Drum machine'), L('Canlı', 'Live')].map((label) => { const g = el('optgroup'); g.label = label; sel.append(g); return g; });
+      LIBRARY[d].forEach((s, i) => groups[i < LIVE_FROM[d] ? 0 : 1].append(new Option(`${i + 1}. ${s.name}`, String(i))));
       sel.addEventListener('change', () => { app.project.drums[d].sound = Number(sel.value); app.changed(false); this.preview(k); });
       selector = sel;
       minis.push({ refresh: () => { sel.value = String(app.project.drums[d].sound); } });

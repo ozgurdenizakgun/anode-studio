@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DRUM_NAMES, KIT_DEFAULTS, KIT_NAMES, LIBRARY, LIVE_FROM, NUM_DRUMS, drumSamples } from '../../src/audio/drums';
 import { decodeTable, encodeTable } from '../../src/audio/tables';
 import { crc32, zip } from '../../src/audio/zip';
 import { History } from '../../src/history';
@@ -36,6 +37,37 @@ describe('project files', () => {
     expect(p.synths[0].tables).toEqual([null, null]);
     expect(p.master.delayDiv).toBe(DELAY_DIVS.length - 1);
     expect(p.patterns[0].notes[0][0]).toMatchObject({ step: 31, note: 36 });
+  });
+});
+
+describe('drum library', () => {
+  it('keeps the order that project files refer to', () => {
+    expect(LIVE_FROM).toEqual([16, 16, 16, 16, 16, 18]);
+    expect(LIBRARY.map((l, ch) => l[LIVE_FROM[ch]].name)).toEqual(['Live 22" Kick', 'Maple Snare', 'One Pair of Hands', 'Live Closed 14"', 'Live Open 14"', 'Darbuka Dum']);
+    expect(KIT_NAMES.slice(0, 3)).toEqual(['Trap / 808', '909 Punch', 'Lo-Fi Dusty']);
+    expect(KIT_DEFAULTS.length).toBe(KIT_NAMES.length);
+    KIT_DEFAULTS.forEach((kit) => { expect(kit.length).toBe(NUM_DRUMS); kit.forEach((s, ch) => expect(LIBRARY[ch][s]).toBeDefined()); });
+  });
+  it('live sounds: clean, start at once, end in silence, every take a little different', () => {
+    for (let ch = 0; ch < NUM_DRUMS; ch++) for (let i = LIVE_FROM[ch]; i < LIBRARY[ch].length; i++) {
+      const name = `${DRUM_NAMES[ch]}: ${LIBRARY[ch][i].name}`, a = drumSamples(ch, i, 3, 24000), b = drumSamples(ch, i, 3, 24000, 1);
+      let peak = 0, diff = 0, energy = 0;
+      a.forEach((v, k) => { peak = Math.max(peak, Math.abs(v)); energy += v * v; diff += (v - (b[k] ?? 0)) ** 2; });
+      expect(peak, name).toBeGreaterThan(0.5); // also false for NaN
+      expect(peak, name).toBeLessThanOrEqual(1);
+      expect(Math.abs(a[a.length - 1]), name).toBeLessThan(0.002);
+      expect(diff / energy, name).toBeGreaterThan(1e-4);
+      const loud = a.findIndex((v) => Math.abs(v) > 0.05 * peak) / 24000;
+      expect(loud, name).toBeLessThan(0.05);
+    }
+  });
+  it('numbers the hits of each channel, so live and export alternate alike', () => {
+    const t = buildTimeline(STARTERS[3].make()), kicks = t.drums.filter((d) => d.ch === 0).map((d) => d.take);
+    expect(kicks).toEqual(kicks.map((_, i) => i));
+    expect(kicks.length).toBeGreaterThan(3);
+  });
+  it('every starter survives a round trip', () => {
+    for (const s of STARTERS) { const p = s.make(); expect(cleanProject(clone(p)), s.name).toEqual(p); }
   });
 });
 

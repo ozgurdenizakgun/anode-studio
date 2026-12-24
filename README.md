@@ -21,8 +21,8 @@ account, no samples to download.
 
 | | |
 |---|---|
-| **Synths** | Bass, Chords and Lead, each a full Anode: 57 presets, every parameter including the 6-slot mod matrix, your own `.wav` as a wavetable (saved inside the project) |
-| **Drums** | Kick, snare, clap, closed / open hat and rim: 98 synthesised sounds in 3 kit characters, with volume, pan, pitch and decay |
+| **Synths** | Bass, Chords and Lead, each a full Anode: 118 presets (61 of them live instruments), every parameter including the 6-slot mod matrix, your own `.wav` as a wavetable (saved inside the project) |
+| **Drums** | Kick, snare, clap, closed / open hat and rim: 98 drum-machine sounds and 76 live ones (acoustic kit, brushes, congas, darbuka, def, davul ...), all synthesised, in 7 kits. Live sounds alternate between 3 takes and get darker when played softly. With volume, pan, pitch and decay |
 | **Write** | 16 / 32-step rack with accents, piano roll (C2–C6) with velocity, 8 patterns, 16-slot song chain, swing, undo / redo |
 | **Play** | Computer keyboard, on-screen piano, or a MIDI keyboard (velocity, bend, mod wheel, sustain, aftertouch); **live recording** quantised to 16ths, metronome |
 | **Mix** | Fader, pan, mute / solo, meter and two sends per channel; tempo-synced delay, reverb, soft limiter |
@@ -47,7 +47,7 @@ macOS asks once under System Settings → Privacy & Security.
 - **One WebAssembly module for three synths.** `dsp/studio_wasm.cpp` holds three `SynthEngine`
   channels that share one pool of wavetables: 40.8 MiB of heap instead of about 121 MiB for three
   separate engines. A silent channel sleeps and costs nothing.
-- **The same engine as the plug-in.** Anode is a git submodule. All 57 presets rendered by a Studio
+- **The same engine as the plug-in.** Anode is a git submodule. All 118 presets rendered by a Studio
   channel are **bit-identical** to Anode's own module; CI fails otherwise.
 - **Sample-accurate timing.** A lookahead scheduler stamps every note with a frame number, applied at
   that sample inside the AudioWorklet block. Playback and all exports read the same timeline
