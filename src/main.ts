@@ -4,8 +4,7 @@ import { prepareDrums } from './audio/drums';
 import { langButton, L, translateStatic } from '../anode/web/src/ui/i18n';
 import { registerOffline } from '../anode/web/src/ui/offline';
 import { StudioEngine, audioSupport, prefetchStudioWasm } from './audio/engine';
-import { buildTable } from './audio/tables';
-import { NUM_SYNTHS, SYNTH_NAMES, STARTERS, cleanProject, type Project, type UserTable } from './project';
+import { NUM_SYNTHS, SYNTH_NAMES, STARTERS, cleanProject, type Project } from './project';
 import { Recorder } from './recorder';
 import { loadProject } from './storage';
 import { stepDuration } from './timeline';
@@ -13,6 +12,7 @@ import { App } from './ui/app';
 import { KeyBar } from './ui/keybar';
 import { MixerPanel } from './ui/mixerpanel';
 import { PianoRoll } from './ui/pianoroll';
+import { applyTable, setPreset } from './ui/presets';
 import { Rack } from './ui/rack';
 import { SongPanel } from './ui/songpanel';
 import { SynthPanel } from './ui/synthpanel';
@@ -77,26 +77,10 @@ async function applySynths(app: App): Promise<void> {
       (['a_table', 'b_table'] as const).forEach((id, o) => { const i = e.index(id); if (s.values![i] === user && s.tables[o] === null) s.values![i] = 0; });
       e.setValues(c, s.values);
     } else {
-      s.values = await e.loadPreset(c, e.presetIndex(s.presetName));
-      const os = e.index('th_os');
-      if (s.values[os] > 1) { s.values[os] = 1; e.setParam(c, os, 1); } // presets start at 4x at most
-      s.presetName = e.meta.presets[e.presetIndex(s.presetName)].name;
+      await setPreset(app, c, s, e.presetIndex(s.presetName));
     }
     for (const [o, t] of s.tables.entries()) await applyTable(app, c, o, t);
   }
-}
-
-/** The table each oscillator slot holds now, so that undo only rebuilds what changed. */
-const installed: (UserTable | null)[][] = [[null, null], [null, null], [null, null]];
-async function applyTable(app: App, c: number, o: number, t: UserTable | null): Promise<void> {
-  if (t === null) { app.userTables[c][o] = null; installed[c][o] = null; return; }
-  if (installed[c][o] === t && app.userTables[c][o] !== null) return;
-  try {
-    const { samples } = await buildTable(await prefetchStudioWasm(), t);
-    app.userTables[c][o] = samples.slice();
-    installed[c][o] = t;
-    app.engine.installUserTable(c, o, samples);
-  } catch (err) { app.engine.onError?.(`${t.name}: ${err instanceof Error ? err.message : String(err)}`); }
 }
 
 function buildUi(app: App): void {

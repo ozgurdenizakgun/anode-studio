@@ -1,4 +1,4 @@
-// Synth panel of the selected Anode channel: 57 factory presets grouped by category and every
+// Synth panel of the selected Anode channel: the factory presets grouped by category and every
 // parameter of the engine, laid out by the module list shared with the single-synth page. A .wav
 // dropped on an oscillator (or picked with WAV…) becomes that channel's user wavetable, built in a
 // Worker and saved inside the project.
@@ -72,7 +72,7 @@ export class SynthPanel implements View {
     this.status.style.margin = '6px 0 0';
 
     const top = el('div', { class: 'synth-top' },
-      el('label', { class: 'select' }, el('span', { text: `${SYNTH_NAMES[ch]} preset (57)` }), ps.el),
+      el('label', { class: 'select' }, el('span', { text: `${SYNTH_NAMES[ch]} preset (${meta.presets.length})` }), ps.el),
       add('voice_mode', 'seg', 'Voice'), add('glide', 'knob'), add('bend_range', 'knob', 'Bend'), el('label', { class: 'select' }, el('span', { text: L('Polifoni', 'Polyphony') }), poly),
     );
 
@@ -97,9 +97,9 @@ export class SynthPanel implements View {
 
   /** "User WAV" -> "User: <file name>" in the table menus. */
   private nameTables(ch: number): void {
-    const names = this.app.engine.meta.tableNames;
+    const e = this.app.engine, names = e.meta.tableNames, own = e.meta.presets[e.presetIndex(this.app.project.synths[ch].presetName)].tables;
     this.app.project.synths[ch].tables.forEach((t, o) => {
-      (this.controls.get(o === 0 ? 'a_table' : 'b_table') as ReturnType<typeof select> | undefined)?.setNames(names.map((n, i) => (t && i === names.length - 1 ? `User: ${t.name}` : n)));
+      (this.controls.get(o === 0 ? 'a_table' : 'b_table') as ReturnType<typeof select> | undefined)?.setNames(names.map((n, i) => (t && i === names.length - 1 ? (own[o]?.name === t.name ? t.name : `User: ${t.name}`) : n)));
     });
   }
 

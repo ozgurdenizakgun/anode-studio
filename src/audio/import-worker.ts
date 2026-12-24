@@ -4,8 +4,9 @@
 
 import { StudioWasm } from './studio-wasm';
 
-export type ToStudioImport = { type: 'build'; wasm: ArrayBuffer; mono: Float32Array };
-export type FromStudioImport = { type: 'built'; frames: number; samples: Float32Array } | { type: 'failed'; message: string };
+export type ToStudioImport = { type: 'build'; wasm: ArrayBuffer; mono: Float32Array } | { type: 'instrument'; wasm: ArrayBuffer; index: number };
+/** 'frames': the source frames of an instrument table that a factory preset brings along. */
+export type FromStudioImport = { type: 'frames'; mono: Float32Array } | { type: 'built'; frames: number; samples: Float32Array } | { type: 'failed'; message: string };
 
 interface WorkerScope { postMessage(m: FromStudioImport, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<ToStudioImport>) => void) | null; }
 const scope = self as unknown as WorkerScope;
@@ -14,7 +15,15 @@ let wasm: StudioWasm | null = null;
 scope.onmessage = async (e) => {
   try {
     wasm ??= await StudioWasm.create(e.data.wasm);
-    const x = wasm.x, mono = e.data.mono;
+    const x = wasm.x;
+    if (e.data.type === 'instrument') {
+      const n = x.studio_instrument_length(), dest = x.studio_alloc(n * 4);
+      x.studio_instrument_frames(e.data.index, dest);
+      const frames = wasm.f32.slice(dest >> 2, (dest >> 2) + n);
+      scope.postMessage({ type: 'frames', mono: frames }, [frames.buffer]);
+      return;
+    }
+    const mono = e.data.mono;
     const p = x.studio_alloc(mono.length * 4);
     wasm.f32.set(mono, p >> 2);
     const frames = x.studio_import_build(p, mono.length);

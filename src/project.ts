@@ -2,7 +2,7 @@
 // 2 bars, a 16-slot song chain, a mixer. Plain JSON (Save / Load / autosave).
 
 import { L } from '../anode/web/src/ui/i18n';
-import { KIT_DEFAULTS, LIBRARY, NUM_DRUMS } from './audio/drums';
+import { KIT_DEFAULTS, KIT_NAMES, LIBRARY, NUM_DRUMS } from './audio/drums';
 
 export const SYNTH_NAMES = ['Bass', 'Chords', 'Lead'] as const;
 export const NUM_SYNTHS = 3;
@@ -105,7 +105,7 @@ export function cleanProject(raw: unknown): Project {
     name: typeof r.name === 'string' ? r.name.slice(0, 80) : base.name,
     bpm: Math.round(num(r.bpm, 60, 180, 120)),
     swing: num(r.swing, 50, 70, 50),
-    kit: Math.round(num(r.kit, 0, 2, 0)),
+    kit: Math.round(num(r.kit, 0, KIT_NAMES.length - 1, 0)),
     mode: r.mode === 'song' ? 'song' : 'pattern',
     current: Math.round(num(r.current, 0, NUM_PATTERNS - 1, 0)),
   };
@@ -243,8 +243,60 @@ function starterLofi(): Project {
   return p;
 }
 
+/** Live band: acoustic drums, upright bass, steel guitar, violin. */
+function starterBand(): Project {
+  const p = emptyProject();
+  p.name = 'Canlı Grup'; p.bpm = 96; p.swing = 54; p.kit = 3; p.master.gain = 0.5;
+  p.drums = KIT_DEFAULTS[3].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.75, 0, 0, 0.12) }));
+  p.drums[3].mix.gain = 0.42; p.drums[3].mix.pan = 0.2; p.drums[4].mix.gain = 0.4; p.drums[4].mix.pan = 0.2; p.drums[5].mix.pan = -0.25; p.drums[2].mix.gain = 0.5;
+  p.synths[0] = { presetName: 'Upright Bass', values: null, maxVoices: 2, mix: mix(0.8), tables: [null, null] };
+  p.synths[1] = { presetName: 'Steel Guitar', values: null, maxVoices: 6, mix: mix(0.6, -0.2, 0, 0.25), tables: [null, null] };
+  p.synths[2] = { presetName: 'Solo Violin', values: null, maxVoices: 2, mix: mix(0.45, 0.2, 0.1, 0.45), tables: [null, null] };
+  // G | Em | C | D: a picked guitar
+  const pick = (at: number, c: number[]) => [0, 2, 1, 3, 2, 1, 3, 2].map((k, i) => n(at + 2 * i, 4, c[k], i % 4 === 0 ? 0.8 : 0.58));
+  const guitar = [...pick(0, [55, 59, 62, 67]), ...pick(16, [52, 59, 64, 67])], guitar2 = [...pick(0, [48, 60, 64, 67]), ...pick(16, [50, 57, 62, 66])];
+  const bass = [n(0, 5, 43, 0.85), n(6, 2, 43, 0.6), n(8, 4, 38), n(12, 4, 42, 0.65), n(16, 5, 40, 0.85), n(22, 2, 40, 0.6), n(24, 4, 47), n(28, 4, 45, 0.65)];
+  const bass2 = [n(0, 5, 36, 0.85), n(6, 2, 36, 0.6), n(8, 4, 43), n(12, 4, 40, 0.65), n(16, 5, 38, 0.85), n(22, 2, 38, 0.6), n(24, 4, 45), n(28, 4, 42, 0.65)];
+  const violin = [n(0, 6, 71, 0.6), n(6, 2, 74, 0.65), n(8, 8, 79, 0.75), n(16, 4, 78, 0.7), n(20, 4, 76, 0.65), n(24, 8, 71, 0.6)];
+  const violin2 = [n(0, 6, 72, 0.6), n(6, 2, 76, 0.65), n(8, 6, 79, 0.75), n(14, 2, 76, 0.6), n(16, 6, 74, 0.7), n(22, 2, 69, 0.6), n(24, 8, 66, 0.55)];
+  const beat = { kick: 'X.....x.x.......|X.....x.x.x.....', snare: '....X..x.x..X...|....X..x.x..X..x', ch: 'X.x.X.x.X.x.X.x.|X.x.X.x.X.x.X...', oh: '................|..............x.' };
+  p.patterns[0] = pat('Intro', 32, { ch: 'x...x...x...x...|x...x...x...x...' }, [[], guitar, []]);
+  p.patterns[1] = pat('Verse', 32, beat, [bass, guitar, []]);
+  p.patterns[2] = pat('Keman', 32, beat, [bass, guitar, violin]);
+  p.patterns[3] = pat('Keman B', 32, { ...beat, clap: '....x.......x...|....x.......x...', perc: '................|............x.xx' }, [bass2, guitar2, violin2]);
+  p.song = [0, 1, 2, 3, 2, 3, null, null, null, null, null, null, null, null, null, null];
+  p.current = 2;
+  return p;
+}
+
+/** Anatolian: darbuka, def and riq (duyek), ud, baglama and ney in Hicaz on D. */
+function starterAnatolia(): Project {
+  const p = emptyProject();
+  p.name = 'Anadolu Gecesi'; p.bpm = 104; p.swing = 50; p.kit = 6; p.master.gain = 0.42;
+  p.drums = KIT_DEFAULTS[6].map((sound) => ({ sound, pitch: 0, decay: 1, mix: mix(0.75, 0, 0, 0.18) }));
+  p.drums[2].mix.gain = 0.5; p.drums[2].mix.pan = -0.3; p.drums[3].mix.gain = 0.5; p.drums[3].mix.pan = 0.3; p.drums[4].mix.gain = 0.35; p.drums[1].mix.gain = 0.4;
+  p.synths[0] = { presetName: 'Ud', values: null, maxVoices: 2, mix: mix(0.75, 0, 0, 0.2), tables: [null, null] };
+  p.synths[1] = { presetName: 'Baglama', values: null, maxVoices: 6, mix: mix(0.5, -0.2, 0.05, 0.25), tables: [null, null] };
+  p.synths[2] = { presetName: 'Ney', values: null, maxVoices: 2, mix: mix(0.5, 0.15, 0.15, 0.5), tables: [null, null] };
+  const ud = [n(0, 4, 38, 0.9), n(6, 2, 45, 0.65), n(8, 4, 38, 0.8), n(12, 2, 42, 0.65), n(14, 2, 39, 0.65), n(16, 4, 43, 0.9), n(22, 2, 50, 0.65), n(24, 4, 39, 0.8), n(28, 4, 38, 0.7)];
+  const saz = [n(0, 2, 62, 0.8), n(2, 1, 63, 0.6), n(3, 1, 62, 0.55), n(4, 2, 66, 0.7), n(6, 2, 67, 0.65), n(8, 3, 69, 0.8), n(11, 1, 67, 0.55), n(12, 2, 66, 0.7), n(14, 2, 63, 0.6),
+    n(16, 2, 67, 0.8), n(18, 1, 69, 0.6), n(19, 1, 67, 0.55), n(20, 2, 66, 0.7), n(22, 2, 63, 0.65), n(24, 4, 62, 0.8), n(28, 1, 62, 0.55), n(29, 1, 62, 0.55), n(30, 2, 62, 0.65)];
+  const ney = [n(0, 8, 74, 0.55), n(8, 3, 75, 0.6), n(11, 5, 74, 0.55), n(16, 6, 70, 0.6), n(22, 2, 69, 0.55), n(24, 8, 69, 0.5)];
+  const ney2 = [n(0, 6, 69, 0.55), n(6, 2, 70, 0.6), n(8, 4, 69, 0.6), n(12, 4, 67, 0.55), n(16, 4, 66, 0.6), n(20, 4, 63, 0.55), n(24, 8, 62, 0.55)];
+  const duyek = { kick: 'X.......X.......|X.......X.....x.', perc: '..X...X.....X...|..X.x.X...x.X.xx', ch: 'x.x.x.x.x.x.x.x.|x.x.x.x.x.x.xxx.', clap: '....x.......x...|....x.......x.x.' };
+  p.patterns[0] = pat('Taksim', 32, { oh: 'x...............|................' }, [[n(0, 16, 38, 0.6), n(16, 16, 38, 0.55)], [], ney]);
+  p.patterns[1] = pat('Usul', 32, duyek, [ud, [], []]);
+  p.patterns[2] = pat('Baglama', 32, duyek, [ud, saz, []]);
+  p.patterns[3] = pat('Hepsi', 32, { ...duyek, snare: '......x.......x.|......x.......x.', oh: 'x...............|................' }, [ud, saz, ney2]);
+  p.song = [0, 1, 2, 2, 3, 3, 2, 3, null, null, null, null, null, null, null, null];
+  p.current = 3;
+  return p;
+}
+
 export const STARTERS: { name: string; make: () => Project }[] = [
   { name: 'Trap Gecesi (140 BPM, Trap/808)', make: starterTrap },
   { name: '909 Ev Partisi (124 BPM, House)', make: starterHouse },
   { name: 'Lo-Fi Toz (84 BPM, swing %63)', make: starterLofi },
+  { name: 'Canlı Grup (96 BPM, akustik)', make: starterBand },
+  { name: 'Anadolu Gecesi (104 BPM, Hicaz)', make: starterAnatolia },
 ];

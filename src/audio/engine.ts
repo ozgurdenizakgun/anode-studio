@@ -289,7 +289,7 @@ export class StudioEngine {
         const when = base + d.t;
         if (when >= from && when < to) {
           const s = p.drums[d.ch];
-          this.drums.play(this.mixer.inputs[NUM_SYNTHS + d.ch], when, d.ch, p.kit, s, d.vel);
+          this.drums.play(this.mixer.inputs[NUM_SYNTHS + d.ch], when, d.ch, p.kit, s, d.vel, d.take);
           this.onScheduled?.(NUM_SYNTHS + d.ch, when);
         }
       }

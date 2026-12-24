@@ -23,6 +23,7 @@
 #include <memory>
 #include <vector>
 
+#include "InstrumentTables.h"
 #include "ParamSpec.h"
 #include "SynthEngine.h"
 #include "../anode/src/plugin/Presets.h"
@@ -339,6 +340,30 @@ EMSCRIPTEN_KEEPALIVE int studio_load_preset (int c, int index)
     }
     ch->paramsDirty = true;
     return 1;
+}
+
+//------------------------------------------------------------------------------ instrument tables
+// A preset may name an instrument wavetable for the "User WAV" slot of an oscillator. The page
+// gets its frames here (in a Worker) and installs them like an imported .wav.
+
+/** Instrument table (index) that preset i puts into oscillator osc, -1 for none. */
+EMSCRIPTEN_KEEPALIVE int studio_preset_table (int i, int osc)
+{
+    return i >= 0 && i < studio_preset_count() ? dsp::InstrumentTables::indexOf (factoryPresets()[static_cast<size_t> (i)].table (osc)) : -1;
+}
+
+EMSCRIPTEN_KEEPALIVE int         studio_instrument_count()      { return dsp::InstrumentTables::kCount; }
+EMSCRIPTEN_KEEPALIVE const char* studio_instrument_name (int t) { return t >= 0 && t < dsp::InstrumentTables::kCount ? dsp::InstrumentTables::kNames[t] : ""; }
+EMSCRIPTEN_KEEPALIVE int         studio_instrument_length()     { return dsp::InstrumentTables::kFramesPerTable * dsp::InstrumentTables::kFrameLength; }
+
+/** Writes the frames of instrument table t (studio_instrument_length() floats) to dest. */
+EMSCRIPTEN_KEEPALIVE int studio_instrument_frames (int t, float* dest)
+{
+    if (t < 0 || t >= dsp::InstrumentTables::kCount || dest == nullptr)
+        return 0;
+    const auto f = dsp::InstrumentTables::frames (t);
+    std::memcpy (dest, f.data(), f.size() * sizeof (float));
+    return static_cast<int> (f.size());
 }
 
 //------------------------------------------------------------------------------------ user tables

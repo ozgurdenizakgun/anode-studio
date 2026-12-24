@@ -48,6 +48,10 @@ export interface StudioExports {
   studio_category_name(c: number): number;
   studio_browse_order(k: number): number;
   studio_load_preset(c: number, i: number): number;
+  studio_preset_table(i: number, osc: number): number;
+  studio_instrument_name(t: number): number;
+  studio_instrument_length(): number;
+  studio_instrument_frames(t: number, dest: number): number;
   studio_table_float_count(): number;
   studio_import_build(mono: number, length: number): number;
   studio_import_result(): number;
@@ -138,7 +142,10 @@ export class StudioWasm {
     }
     const presets: PresetMeta[] = [];
     for (let i = 0; i < x.studio_preset_count(); i++)
-      presets.push({ name: this.cstr(x.studio_preset_name(i)), category: this.cstr(x.studio_preset_category(i)) });
+      presets.push({ name: this.cstr(x.studio_preset_name(i)), category: this.cstr(x.studio_preset_category(i)), tables: [0, 1].map((osc) => {
+        const index = x.studio_preset_table(i, osc);
+        return index < 0 ? null : { index, name: this.cstr(x.studio_instrument_name(index)) };
+      }) });
     const categories: string[] = [];
     for (let c = 0; c < x.studio_category_count(); c++) categories.push(this.cstr(x.studio_category_name(c)));
     const browseOrder: number[] = [];

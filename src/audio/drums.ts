@@ -1,15 +1,19 @@
 // Procedural stock drum kit: every sound is synthesised at start-up / on first use into an
-// AudioBuffer (no .wav files, nothing downloaded). Six channels, 16-18 sounds each (98 in all),
-// and three kit characters that set each channel's default sound and colour the whole kit:
+// AudioBuffer (no .wav files, nothing downloaded). Six channels; the first 98 sounds are drum
+// machines, the live drums and percussion of live-drums.ts follow. A kit sets each channel's
+// default sound and colours all of them:
 //   Trap / 808   clean, long 808 bodies
 //   909 Punch    harder transients, gentle tanh drive
 //   Lo-Fi Dusty  ~16 kHz sample-and-hold, 10-bit grit, 6.5 kHz low-pass, a little crackle
+//   Live Band, Jazz Brushes, Latin, Anatolian   live sounds in a room, no added drive
 // Synthesis is deterministic (seeded noise), so live playback and the offline .wav export use the
 // very same samples.
 
+import { LIVE_LIBRARY, LIVE_VARIANTS, room } from './live-drums';
+
 export const DRUM_NAMES = ['Kick', 'Snare', 'Clap', 'Closed Hat', 'Open Hat', 'Rim / Perc'] as const;
 export const NUM_DRUMS = DRUM_NAMES.length;
-export const KIT_NAMES = ['Trap / 808', '909 Punch', 'Lo-Fi Dusty'] as const;
+export const KIT_NAMES = ['Trap / 808', '909 Punch', 'Lo-Fi Dusty', 'Live Band', 'Jazz Brushes', 'Latin', 'Anatolian'] as const;
 export const CH_INDEX = 3, OH_INDEX = 4;
 
 // ------------------------------------------------------------------------------- tiny DSP kit
@@ -215,17 +219,18 @@ function perc(p: Perc, sr: number, seed: number): Float32Array {
 }
 
 // ------------------------------------------------------------------------------- sound library
-export interface DrumSound { name: string; make: (sr: number, seed: number) => Float32Array; }
-const K = (name: string, p: Kick): DrumSound => ({ name, make: (sr, s) => kick(p, sr, s) });
-const S = (name: string, p: Snare): DrumSound => ({ name, make: (sr, s) => snare(p, sr, s) });
-const C = (name: string, p: Clap): DrumSound => ({ name, make: (sr, s) => clap(p, sr, s) });
-const H = (name: string, p: Hat): DrumSound => ({ name, make: (sr, s) => hat(p, sr, s) });
-const P = (name: string, p: Perc): DrumSound => ({ name, make: (sr, s) => perc(p, sr, s) });
+/** `takes`: how many slightly different versions exist (1 for the drum machines). */
+export interface DrumSound { name: string; make: (sr: number, seed: number) => Float32Array; takes: number; }
+const K = (name: string, p: Kick): DrumSound => ({ name, make: (sr, s) => kick(p, sr, s), takes: 1 });
+const S = (name: string, p: Snare): DrumSound => ({ name, make: (sr, s) => snare(p, sr, s), takes: 1 });
+const C = (name: string, p: Clap): DrumSound => ({ name, make: (sr, s) => clap(p, sr, s), takes: 1 });
+const H = (name: string, p: Hat): DrumSound => ({ name, make: (sr, s) => hat(p, sr, s), takes: 1 });
+const P = (name: string, p: Perc): DrumSound => ({ name, make: (sr, s) => perc(p, sr, s), takes: 1 });
 
 const snareBase = { t1: 185, t2: 330, td: 0.08, nd: 0.18, hp: 1200, lp: 9000, tm: 0.5, nm: 0.8, len: 0.45 };
 const clapBase = { n: 4, gap: 9, bd: 0.006, tail: 0.18, bp: 1100, q: 1.2, len: 0.6 };
 
-export const LIBRARY: DrumSound[][] = [
+const MACHINES: DrumSound[][] = [
   [ // Kick (16)
     K('808 Long', { f0: 120, f1: 46, pd: 0.06, ad: 1.0, hold: 0.25, len: 1.8, click: 0.15, drive: 1.2 }),
     K('808 Short', { f0: 130, f1: 50, pd: 0.05, ad: 0.32, len: 0.8, click: 0.2, drive: 1.1 }),
@@ -338,20 +343,34 @@ export const LIBRARY: DrumSound[][] = [
   ],
 ];
 
+/** What a project file stores is the index in this list: new sounds are only ever appended. */
+export const LIBRARY: DrumSound[][] = MACHINES.map((list, ch) => [
+  ...list, ...LIVE_LIBRARY[ch].map((l) => ({ name: l.name, make: (sr: number, seed: number) => l.make(sr, rng(seed)), takes: LIVE_VARIANTS })),
+]);
+/** Index of the first live sound of every channel (menus put a heading there). */
+export const LIVE_FROM = MACHINES.map((list) => list.length);
+const live = (...names: string[]) => names.map((n, ch) => LIVE_FROM[ch] + LIVE_LIBRARY[ch].findIndex((l) => l.name === n));
+
 /** Default sound per channel for each kit. */
 export const KIT_DEFAULTS: number[][] = [
   [0, 2, 2, 2, 2, 0],   // Trap / 808: 808 Long, Trap Snare, Trap Clap, Trap Tick, Trap Open, 808 Rim
   [4, 0, 0, 1, 1, 1],   // 909 Punch
   [12, 10, 7, 9, 9, 17], // Lo-Fi Dusty
+  live('Live 22" Kick', 'Maple Snare', 'Small Group', 'Live Closed 14"', 'Live Open 14"', 'Live Mid Tom'),
+  live('Jazz 18" Kick', 'Brush Tap', 'Live Snap', 'Foot Chick', 'Live Ride 20"', 'Live High Tom'),
+  live('Surdo', 'Rim Shot', 'Flamenco Palmas', 'Egg Shaker', 'Ride Bell', 'Conga Open'),
+  live('Darbuka Dum', 'Davul Cubuk', 'Kasik', 'Riq Jingles', 'Zil Open', 'Darbuka Tek'),
 ];
 
 // ---------------------------------------------------------------------------- kit character
+/** Live kits: reflections, tail in seconds, tone in Hz. */
+const ROOMS: [number, number, number][] = [[0.5, 0.45, 6500], [0.4, 0.6, 4500], [0.35, 0.3, 7000], [0.45, 0.55, 5500]];
 function character(x: Float32Array, sr: number, kit: number, seed: number): Float32Array {
   if (kit === 0) {
     for (let i = 0; i < x.length; i++) x[i] = sat(x[i], 1.15);
   } else if (kit === 1) {
     for (let i = 0; i < x.length; i++) x[i] = sat(x[i] * 1.1, 1.8);
-  } else {
+  } else if (kit === 2) {
     const hold = Math.max(1, Math.round(sr / 16000)), q = 512, r = rng(seed ^ 0x5eed);
     let held = 0;
     for (let i = 0; i < x.length; i++) {
@@ -361,19 +380,22 @@ function character(x: Float32Array, sr: number, kit: number, seed: number): Floa
     }
     biquad(x, sr, 'lp', 6500, 0.6);
     biquad(x, sr, 'hp', 35);
+  } else {
+    const [amount, seconds, tone] = ROOMS[kit - 3];
+    return normalise(room(x, sr, amount, seconds, tone));
   }
   return normalise(x);
 }
 
 const cache = new Map<string, Float32Array>();
 /** Mono samples of `sound` on drum channel `ch` with the kit's character (cached). */
-export function drumSamples(ch: number, sound: number, kit: number, sr: number): Float32Array {
-  const key = `${sr}|${kit}|${ch}|${sound}`;
+export function drumSamples(ch: number, sound: number, kit: number, sr: number, take = 0): Float32Array {
+  const key = `${sr}|${kit}|${ch}|${sound}|${take}`;
   let x = cache.get(key);
   if (x === undefined) {
     const lib = LIBRARY[ch];
     const s = lib[Math.max(0, Math.min(lib.length - 1, sound))];
-    const seed = 1000 * (ch + 1) + sound * 17 + 7;
+    const seed = 1000 * (ch + 1) + sound * 17 + 7 + take * 7717;
     x = character(normalise(s.make(sr, seed)), sr, kit, seed);
     cache.set(key, x);
   }
@@ -381,13 +403,13 @@ export function drumSamples(ch: number, sound: number, kit: number, sr: number):
 }
 
 const buffers = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
-function bufferFor(ctx: BaseAudioContext, ch: number, sound: number, kit: number): AudioBuffer {
+function bufferFor(ctx: BaseAudioContext, ch: number, sound: number, kit: number, take: number): AudioBuffer {
   let m = buffers.get(ctx);
   if (m === undefined) { m = new Map(); buffers.set(ctx, m); }
-  const key = `${kit}|${ch}|${sound}`;
+  const key = `${kit}|${ch}|${sound}|${take}`;
   let b = m.get(key);
   if (b === undefined) {
-    const x = drumSamples(ch, sound, kit, ctx.sampleRate);
+    const x = drumSamples(ch, sound, kit, ctx.sampleRate, take);
     b = ctx.createBuffer(1, x.length, ctx.sampleRate);
     b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
     m.set(key, b);
@@ -397,8 +419,14 @@ function bufferFor(ctx: BaseAudioContext, ch: number, sound: number, kit: number
 
 /** Warms the cache for the sounds a project uses (no audible effect). */
 export function prepareDrums(ctx: BaseAudioContext, kit: number, sounds: readonly number[]): void {
-  sounds.forEach((s, ch) => bufferFor(ctx, ch, s, kit));
+  sounds.forEach((s, ch) => bufferFor(ctx, ch, s, kit, 0));
+  // the other takes of live sounds one by one, between frames (at most ~50 ms each)
+  const rest = sounds.flatMap((s, ch) => Array.from({ length: takesOf(ch, s) - 1 }, (_, k) => () => { bufferFor(ctx, ch, s, kit, k + 1); }));
+  const next = () => { rest.shift()?.(); if (rest.length > 0) setTimeout(next, 0); };
+  if (rest.length > 0) setTimeout(next, 0);
 }
+
+export const takesOf = (ch: number, sound: number): number => LIBRARY[ch][sound]?.takes ?? 1;
 
 export interface DrumVoiceSettings { sound: number; pitch: number; decay: number; }
 
@@ -413,9 +441,9 @@ export class DrumPlayer {
 
   constructor(ctx: BaseAudioContext) { this.ctx = ctx; }
 
-  play(dest: AudioNode, when: number, ch: number, kit: number, s: DrumVoiceSettings, vel: number): void {
+  play(dest: AudioNode, when: number, ch: number, kit: number, s: DrumVoiceSettings, vel: number, take = 0): void {
     const ctx = this.ctx;
-    const buf = bufferFor(ctx, ch, s.sound, kit);
+    const buf = bufferFor(ctx, ch, s.sound, kit, take % takesOf(ch, s.sound));
     const rate = Math.pow(2, s.pitch / 12);
     const natural = buf.duration / rate;
     const decay = Math.max(0.05, Math.min(1, s.decay));
@@ -431,7 +459,11 @@ export class DrumPlayer {
       gain.gain.setTargetAtTime(0, hold, Math.max(0.004, natural * decay * 0.18));
       end = Math.min(end, hold + natural * decay * 0.9 + 0.02);
     }
-    src.connect(gain).connect(dest);
+    if (takesOf(ch, s.sound) > 1 && v < 0.95) { // a softer stroke is a darker one
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass'; tone.Q.value = 0.5; tone.frequency.value = 1800 * Math.pow(2, 3 * v);
+      src.connect(tone).connect(gain).connect(dest);
+    } else src.connect(gain).connect(dest);
 
     // choke group: a closed hat, or a new open hat, cuts the open hats that started before it
     if (ch === CH_INDEX || ch === OH_INDEX) {

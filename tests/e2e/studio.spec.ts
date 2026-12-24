@@ -46,6 +46,46 @@ test('undo and redo steps, knobs and presets', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('instrument presets bring their wavetable; quick changes and undo', async ({ page }) => {
+  const errors = await start(page);
+  const row = page.locator('.synthrow').nth(2), menu = row.locator('select');
+  const before = (await save(page)).synths[2];
+  await menu.selectOption({ label: 'Solo Violin' });
+  await expect.poll(async () => (await save(page)).synths[2].presetName).toBe('Solo Violin');
+  const violin = (await save(page)).synths[2];
+  expect(violin.tables[0].name).toBe('Violin');
+  // quick changes: the last one wins
+  await menu.selectOption({ label: 'Grand Piano' });
+  await menu.selectOption({ label: 'Ney' });
+  await expect.poll(async () => (await save(page)).synths[2].presetName).toBe('Ney');
+  await page.waitForTimeout(500);
+  const ney = (await save(page)).synths[2];
+  expect([ney.presetName, ney.tables[0].name]).toEqual(['Ney', 'Ney']);
+  await row.locator('.chname').click();
+  await page.locator('[data-tab="synth"]').click();
+  await expect(page.locator('#tab-synth [data-osc="0"] select').first()).toContainText('Ney');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await save(page)).synths[2]).toEqual(violin);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await save(page)).synths[2]).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test('live starters open and export', async ({ page }) => {
+  const errors = await start(page);
+  page.on('dialog', (d) => void d.accept());
+  for (const name of ['Canlı Grup', 'Anadolu Gecesi']) {
+    const starters = page.getByLabel('Starter projects');
+    await starters.selectOption({ label: (await starters.locator('option').allTextContents()).find((t) => t.startsWith(name))! });
+    await expect.poll(async () => (await save(page)).name).toBe(name);
+    await expect.poll(async () => (await save(page)).synths.every((s: any) => s.tables[0] !== null)).toBe(true); // eslint-disable-line
+    const wav = readWav(readFileSync((await exportAs(page, '16')).path));
+    expect(peak(wav.samples)).toBeGreaterThan(0.1);
+    expect(peak(wav.samples)).toBeLessThanOrEqual(1);
+  }
+  expect(errors).toEqual([]);
+});
+
 test('every engine parameter has a control', async ({ page }) => {
   await start(page);
   await page.locator('[data-tab="synth"]').click();
