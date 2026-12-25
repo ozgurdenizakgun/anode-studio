@@ -11,10 +11,10 @@ import { L } from '../../anode/web/src/ui/i18n';
 import workletUrl from './studio-worklet.ts?worker&url';
 import { DrumPlayer, prepareDrums } from './drums';
 import { buildMixer, type Mixer } from './mixer';
-import type { FrameEvent, FromStudioWorklet, ToStudioWorklet } from './protocol';
+import type { FrameEvent, FromStudioWorklet, ParamEvent, ToStudioWorklet } from './protocol';
 import type { StudioMeta } from './studio-wasm';
 import { NUM_SYNTHS, type Project } from '../project';
-import { buildTimeline, positionAt, type Timeline } from '../timeline';
+import { AUTO_INTERVAL, automated, buildTimeline, cutoffAt, positionAt, type Timeline } from '../timeline';
 
 export type Tick = Extract<FromStudioWorklet, { type: 'tick' }>;
 
@@ -78,6 +78,9 @@ export class StudioEngine {
   /** Clicks on every beat while playing (never exported). */
   metronome = false;
   private scheduledUntil = 0;
+  private light = false;
+  /** Channels whose filter the automation has moved away from the knob. */
+  private readonly moved = [false, false, false];
   private loopStarts: number[] = [];
   private pendingOffs: PendingOff[] = [];
   private valueWaiters: ((v: number[]) => void)[][] = [[], [], []];
@@ -122,7 +125,7 @@ export class StudioEngine {
     }
     progress(total, total + 1, L('Davul kiti sentezleniyor', 'Synthesising the drum kit'));
     await new Promise((r) => setTimeout(r, 0));
-    prepareDrums(ctx, project.kit, project.drums.map((d) => d.sound));
+    prepareDrums(ctx, project.kit, project.drums);
     const engine = new StudioEngine(ctx, node, meta, project);
     progress(total + 1, total + 1, L('Hazır', 'Ready'));
     await resumed;
@@ -159,8 +162,20 @@ export class StudioEngine {
   }
 
   // ------------------------------------------------------------------------------ synth state
-  setParam(ch: number, index: number, value: number): void { this.send({ type: 'param', ch, index, value }); }
-  setValues(ch: number, values: number[]): void { this.send({ type: 'values', ch, values }); }
+  setParam(ch: number, index: number, value: number): void { this.send({ type: 'param', ch, index, value: this.light && index === this.index('th_os') ? 0 : value }); }
+  setValues(ch: number, values: number[]): void {
+    this.send({ type: 'values', ch, values });
+    if (this.light) this.setParam(ch, this.index('th_os'), 0);
+  }
+
+  /** Light mode: Thermion plays without oversampling, whatever the project says. Exports and the
+      project itself keep the chosen quality. */
+  get lightMode(): boolean { return this.light; }
+  set lightMode(on: boolean) {
+    this.light = on;
+    const os = this.index('th_os');
+    this.project.synths.forEach((s, ch) => this.setParam(ch, os, s.values?.[os] ?? this.meta.defaults[os]));
+  }
   setMaxVoices(ch: number, value: number): void { this.send({ type: 'max-voices', ch, value }); }
 
   /** Loads a factory preset into channel ch and resolves with its full parameter array. */
@@ -168,6 +183,7 @@ export class StudioEngine {
     return new Promise((resolve) => {
       this.valueWaiters[ch].push(resolve);
       this.send({ type: 'preset', ch, index });
+      if (this.light) this.setParam(ch, this.index('th_os'), 0);
     });
   }
 
@@ -190,6 +206,7 @@ export class StudioEngine {
     this.mixer.update(p);
     this.send({ type: 'bpm', bpm: p.bpm });
     if (!this.playing) return;
+    for (let c = 0; c < NUM_SYNTHS; c++) if (this.moved[c] && !automated(p, c)) this.restoreCutoff(c);
     // keep the playhead where it is (wrap into the new length), flush note-offs of the old data
     const base = this.loopStarts[this.loopStarts.length - 1];
     if (this.timeline.length !== old.length || this.scheduledUntil - base >= this.timeline.length) {
@@ -218,8 +235,13 @@ export class StudioEngine {
     this.clock.stop();
     this.send({ type: 'stop' });
     this.drums.stopAll();
+    this.mixer.releaseDucks();
+    for (let c = 0; c < NUM_SYNTHS; c++) if (this.moved[c]) this.restoreCutoff(c);
     this.pendingOffs = [];
   }
+
+  private cutoffKnob(ch: number): number { const i = this.index('flt_cutoff'); return this.project.synths[ch].values?.[i] ?? this.meta.defaults[i]; }
+  private restoreCutoff(ch: number): void { this.moved[ch] = false; this.setParam(ch, this.index('flt_cutoff'), this.cutoffKnob(ch)); }
 
   /** Current pattern / step under the playhead (what is being heard), or null when stopped. */
   position(): { pattern: number; slot: number; step: number; segment: number } | null {
@@ -280,7 +302,7 @@ export class StudioEngine {
       this.loopStarts.push(ctx.currentTime - pos);
       this.scheduledUntil = ctx.currentTime;
     }
-    const events: FrameEvent[] = [];
+    const events: FrameEvent[] = [], params: ParamEvent[] = [], cutoff = this.index('flt_cutoff');
     while (this.scheduledUntil < until) {
       const base = this.loopStarts[this.loopStarts.length - 1];
       const loopEnd = base + tl.length;
@@ -290,6 +312,7 @@ export class StudioEngine {
         if (when >= from && when < to) {
           const s = p.drums[d.ch];
           this.drums.play(this.mixer.inputs[NUM_SYNTHS + d.ch], when, d.ch, p.kit, s, d.vel, d.take);
+          if (d.ch === 0) this.mixer.duck(p, when, d.vel);
           this.onScheduled?.(NUM_SYNTHS + d.ch, when);
         }
       }
@@ -307,6 +330,12 @@ export class StudioEngine {
           }
         }
       }
+      const auto = [0, 1, 2].filter((c) => automated(p, c));
+      if (auto.length > 0) for (let k = Math.ceil((from - base) / AUTO_INTERVAL); base + k * AUTO_INTERVAL < to; k++) for (const ch of auto) {
+        const t = Math.max(0, k * AUTO_INTERVAL);
+        params.push({ frame: Math.round((base + t) * sr), ch, index: cutoff, value: cutoffAt(p, tl, ch, t, this.cutoffKnob(ch)) });
+        this.moved[ch] = true;
+      }
       if (this.metronome) for (const s of tl.segments) for (let q = 0; q < s.steps; q += 4) {
         const when = base + s.t + q * tl.stepDur;
         if (when >= from && when < to) this.click(when, q % 16 === 0);
@@ -314,6 +343,7 @@ export class StudioEngine {
       this.scheduledUntil = to;
       if (to >= loopEnd) { this.loopStarts.push(loopEnd); this.trimLoopStarts(); }
     }
+    if (params.length > 0) this.send({ type: 'param-events', list: params }); // before the notes of the same moment
     if (events.length > 0) this.send({ type: 'events', list: events });
   }
 }

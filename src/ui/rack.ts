@@ -5,7 +5,8 @@
 
 import { L } from '../../anode/web/src/ui/i18n';
 import { DRUM_NAMES, KIT_DEFAULTS, KIT_NAMES, LIBRARY, LIVE_FROM, NUM_DRUMS, prepareDrums } from '../audio/drums';
-import { NUM_PATTERNS, NUM_SYNTHS, SYNTH_NAMES, VEL_ACCENT, VEL_NORMAL, mixOf, type Project } from '../project';
+import { AUDIO_FILE, MAX_SAMPLE_SECONDS, readSample } from '../audio/samples';
+import { MAX_PATTERNS, NUM_SYNTHS, emptyPattern, SYNTH_NAMES, VEL_ACCENT, VEL_NORMAL, mixOf, type Project } from '../project';
 import { App, button, el, mini, panText, pct, type View } from './app';
 import { loadPresetInto, presetSelect } from './presets';
 
@@ -34,7 +35,7 @@ export class Rack implements View {
       const p = app.project;
       p.kit = Number(this.kitSel.value);
       p.drums.forEach((d, ch) => { d.sound = KIT_DEFAULTS[p.kit][ch]; });
-      prepareDrums(app.engine.ctx, p.kit, p.drums.map((d) => d.sound));
+      prepareDrums(app.engine.ctx, p.kit, p.drums);
       app.changed();
     });
     const knobs = button(L('Düğmeler', 'Knobs'), () => { knobs.setAttribute('aria-pressed', String(root.classList.toggle('show-minis'))); }, { class: 'knobs-btn', 'aria-pressed': 'false' }); // narrow screens only
@@ -94,9 +95,43 @@ export class Rack implements View {
       const sel = el('select', { 'aria-label': `${DRUM_NAMES[d]} ${L('sesi', 'sound')}` });
       const groups = [L('Davul makinesi', 'Drum machine'), L('Canlı', 'Live')].map((label) => { const g = el('optgroup'); g.label = label; sel.append(g); return g; });
       LIBRARY[d].forEach((s, i) => groups[i < LIVE_FROM[d] ? 0 : 1].append(new Option(`${i + 1}. ${s.name}`, String(i))));
-      sel.addEventListener('change', () => { app.project.drums[d].sound = Number(sel.value); app.changed(false); this.preview(k); });
+      const own = new Option('', 'user'), pick = new Option(L('Kendi sesin…', 'Your own sound…'), 'pick');
+      sel.append(pick);
+      const file = el('input', { type: 'file', accept: 'audio/*,.wav,.mp3,.flac,.ogg,.m4a', hidden: '' });
+      const showSound = () => {
+        const s = app.project.drums[d].sample;
+        if (s) { own.text = `♪ ${s.name}`; if (!own.isConnected) sel.insertBefore(own, pick); } else own.remove();
+        sel.value = s ? 'user' : String(app.project.drums[d].sound);
+      };
+      const load = async (f: File) => {
+        const ch = app.project.drums[d];
+        try {
+          const r = await readSample(f);
+          if (app.project.drums[d] !== ch) return; // another project was opened meanwhile
+          ch.sample = r.sample;
+          app.changed();
+          this.preview(k);
+          if (r.cut) app.engine.onError?.(`${f.name}: ${L(`ilk ${MAX_SAMPLE_SECONDS} saniyesi alındı.`, `only the first ${MAX_SAMPLE_SECONDS} seconds were taken.`)}`);
+        } catch (err) { app.engine.onError?.(`${f.name}: ${err instanceof Error ? err.message : String(err)}`); }
+      };
+      file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; if (f) void load(f); });
+      sel.addEventListener('change', () => {
+        if (sel.value === 'pick') { showSound(); file.click(); return; }
+        if (sel.value === 'user') return;
+        app.project.drums[d].sound = Number(sel.value);
+        app.project.drums[d].sample = null;
+        app.changed();
+        this.preview(k);
+      });
+      root.addEventListener('drop', (e) => {
+        const f = e.dataTransfer?.files[0];
+        if (!f || !AUDIO_FILE.test(f.name)) return; // anything else: the page's own drop handler
+        e.preventDefault(); e.stopPropagation(); document.body.classList.remove('dragging-file');
+        void load(f);
+      });
+      root.append(file);
       selector = sel;
-      minis.push({ refresh: () => { sel.value = String(app.project.drums[d].sound); } });
+      minis.push({ refresh: showSound });
       const ds = () => app.project.drums[d];
       const vol = mini('Vol', 0, 1.25, 0.8, () => ds().mix.gain, (v) => { ds().mix.gain = v; app.changed(false); }, pct);
       const pan = mini('Pan', -1, 1, 0, () => ds().mix.pan, (v) => { ds().mix.pan = v; app.changed(false); }, panText);
@@ -201,13 +236,16 @@ export class Rack implements View {
 
   refresh(): void {
     const p: Project = this.app.project;
-    this.patTabs.replaceChildren(...Array.from({ length: NUM_PATTERNS }, (_, i) => {
-      const pat = p.patterns[i];
+    this.patTabs.replaceChildren(...p.patterns.map((pat, i) => {
       const used = pat.drums.some((r) => r.some((v) => v > 0)) || pat.notes.some((n) => n.length > 0);
       const b = button(`P${i + 1}${pat.name && pat.name !== `P${i + 1}` ? ` ${pat.name}` : ''}`, () => { p.current = i; this.app.changed(); }, { 'aria-pressed': String(i === p.current), title: `Pattern ${i + 1}` });
       if (used) b.classList.add('used');
       return b;
-    }));
+    }), ...(p.patterns.length < MAX_PATTERNS ? [button('+', () => {
+      p.patterns.push(emptyPattern(`P${p.patterns.length + 1}`, this.pattern().length));
+      p.current = p.patterns.length - 1;
+      this.app.changed();
+    }, { class: 'add-pat', title: L('Yeni pattern', 'New pattern'), 'aria-label': L('Yeni pattern', 'New pattern') })] : []));
     this.lenBtn.textContent = this.pattern().length === 16 ? '1 bar (16)' : '2 bar (32)';
     this.kitSel.value = String(p.kit);
     this.rows.forEach((r) => r.refresh());

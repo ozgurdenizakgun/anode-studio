@@ -2,7 +2,7 @@
 // .wav export both call buildTimeline(): same swing, same note lengths, same order of events.
 
 import { NUM_DRUMS } from './audio/drums';
-import { NUM_SYNTHS, type Project } from './project';
+import { AUTO_MAX, AUTO_MIN, NUM_SYNTHS, type Project } from './project';
 
 /** `take` counts the hits of its channel, so live sounds alternate the same way live and in the export. */
 export interface DrumHit { t: number; ch: number; vel: number; take: number; }
@@ -65,4 +65,21 @@ export function positionAt(tl: Timeline, t: number): { segment: Segment; index: 
   const segment = tl.segments[index];
   const step = Math.max(0, Math.min(segment.steps - 1, Math.floor((t - segment.t) / tl.stepDur + 1e-6)));
   return { segment, index, step };
+}
+
+// ------------------------------------------------------------------------- filter automation
+export const AUTO_INTERVAL = 0.01; // s between two automation values
+
+/** Does Song mode move the filter of synth channel ch at all? */
+export function automated(p: Project, ch: number): boolean { return p.mode === 'song' && p.cutoff[ch].some((v) => v !== 0); }
+
+/** The automated Cutoff of channel ch at time t of the timeline: a straight line (in octaves) from the
+    start to the end value of the slot, around the knob's value `base` in Hz. */
+export function cutoffAt(p: Project, tl: Timeline, ch: number, t: number, base: number): number {
+  const { segment } = positionAt(tl, t);
+  if (segment.slot < 0) return base;
+  const a = p.cutoff[ch][2 * segment.slot] ?? 0, b = p.cutoff[ch][2 * segment.slot + 1] ?? 0;
+  const u = Math.max(0, Math.min(1, (t - segment.t) / (segment.steps * tl.stepDur)));
+  const oct = Math.max(AUTO_MIN, Math.min(AUTO_MAX, a + (b - a) * u));
+  return Math.max(20, Math.min(20000, base * Math.pow(2, oct)));
 }

@@ -20,7 +20,7 @@ declare function registerProcessor(name: string, ctor: new (options?: unknown) =
 
 const MAX_FRAMES = 4096;
 const TICK_HZ = 30;
-const QUEUE = 4096;
+const QUEUE = 4096, PARAM_QUEUE = 1024;
 
 const now: () => number = typeof globalThis.performance?.now === 'function' ? () => globalThis.performance.now() : () => Date.now();
 
@@ -35,6 +35,12 @@ class StudioProcessor extends AudioWorkletProcessor {
   private readonly qNote = new Uint8Array(QUEUE);
   private readonly qVel = new Float32Array(QUEUE);
   private qLen = 0;
+  // automation values, posted in time order
+  private readonly pFrame = new Float64Array(PARAM_QUEUE);
+  private readonly pCh = new Int8Array(PARAM_QUEUE);
+  private readonly pIndex = new Int16Array(PARAM_QUEUE);
+  private readonly pValue = new Float32Array(PARAM_QUEUE);
+  private pLen = 0;
   private framesSinceTick = 0;
   private readonly tickFrames = Math.round(sampleRate / TICK_HZ);
   private busyMs = 0;
@@ -75,11 +81,18 @@ class StudioProcessor extends AudioWorkletProcessor {
       case 'bend': x.studio_pitch_bend(m.ch, m.value); break;
       case 'pressure': x.studio_pressure(m.ch, m.value); break;
       case 'events': for (const e of m.list) this.enqueue(e); break;
+      case 'param-events':
+        for (const e of m.list) {
+          if (this.pLen >= PARAM_QUEUE) break;
+          const k = this.pLen++;
+          this.pFrame[k] = e.frame; this.pCh[k] = e.ch; this.pIndex[k] = e.index; this.pValue[k] = e.value;
+        }
+        break;
       case 'stop':
-        this.qLen = 0;
+        this.qLen = 0; this.pLen = 0;
         for (let c = 0; c < NUM_SYNTHS; c++) x.studio_all_notes_off(c, 0);
         break;
-      case 'panic': this.qLen = 0; x.studio_panic(); break;
+      case 'panic': this.qLen = 0; this.pLen = 0; x.studio_panic(); break;
       case 'bpm': x.studio_set_bpm(m.bpm); break;
       case 'user-table': {
         const count = x.studio_table_float_count();
@@ -122,6 +135,15 @@ class StudioProcessor extends AudioWorkletProcessor {
     const x = w.x;
     const n = Math.min(outputs[0]?.[0]?.length ?? 128, MAX_FRAMES);
     const start = currentFrame, end = start + n;
+
+    // due automation: one value per block is enough (2.7 ms)
+    let done = 0;
+    while (done < this.pLen && this.pFrame[done] < end) { x.studio_set_param(this.pCh[done], this.pIndex[done], this.pValue[done]); done++; }
+    if (done > 0) {
+      this.pFrame.copyWithin(0, done, this.pLen); this.pCh.copyWithin(0, done, this.pLen);
+      this.pIndex.copyWithin(0, done, this.pLen); this.pValue.copyWithin(0, done, this.pLen);
+      this.pLen -= done;
+    }
 
     // due events -> engine, with their offset inside this block
     let used = 0;

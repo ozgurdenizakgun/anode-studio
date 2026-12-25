@@ -22,10 +22,10 @@ account, no samples to download.
 | | |
 |---|---|
 | **Synths** | Bass, Chords and Lead, each a full Anode: 118 presets (61 of them live instruments), every parameter including the 6-slot mod matrix, your own `.wav` as a wavetable (saved inside the project) |
-| **Drums** | Kick, snare, clap, closed / open hat and rim: 98 drum-machine sounds and 76 live ones (acoustic kit, brushes, congas, darbuka, def, davul ...), all synthesised, in 7 kits. Live sounds alternate between 3 takes and get darker when played softly. With volume, pan, pitch and decay |
-| **Write** | 16 / 32-step rack with accents, piano roll (C2–C6) with velocity, 8 patterns, 16-slot song chain, swing, undo / redo |
+| **Drums** | Kick, snare, clap, closed / open hat and rim: 98 drum-machine sounds and 76 live ones (acoustic kit, brushes, congas, darbuka, def, davul ...), all synthesised, in 7 kits. Live sounds alternate between 3 takes and get darker when played softly. With volume, pan, pitch and decay, or **your own sound** (up to 12 s, saved inside the project) |
+| **Write** | 16 / 32-step rack with accents, piano roll (C2–C6) with velocity, 8 to 32 patterns, song chain of 16 to 96 slots with **filter automation** per synth, swing, undo / redo |
 | **Play** | Computer keyboard, on-screen piano, or a MIDI keyboard (velocity, bend, mod wheel, sustain, aftertouch); **live recording** quantised to 16ths, metronome |
-| **Mix** | Fader, pan, mute / solo, meter and two sends per channel; tempo-synced delay, reverb, soft limiter |
+| **Mix** | Fader, pan, mute / solo, meter and two sends per channel; **sidechain** from the kick; tempo-synced delay, reverb, soft limiter |
 | **Export** | WAV 16 / 24-bit, **stems** (nine 24-bit WAVs + MIDI in a ZIP), **MIDI file**, project as JSON |
 | **Everywhere** | Turkish and English, phone layout, works **offline** after the first visit and can be installed as an app from the browser's menu |
 

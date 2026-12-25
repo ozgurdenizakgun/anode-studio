@@ -5,6 +5,9 @@ import type { StudioMeta } from './studio-wasm';
 /** A synth event at an absolute frame of the AudioContext clock (currentFrame). */
 export interface FrameEvent { frame: number; ch: number; on: boolean; note: number; vel: number; }
 
+/** A parameter value from an absolute frame on (filter automation). */
+export interface ParamEvent { frame: number; ch: number; index: number; value: number; }
+
 export type ToStudioWorklet =
   | { type: 'init'; wasm: ArrayBuffer }
   | { type: 'build-table'; index: number }
@@ -18,6 +21,7 @@ export type ToStudioWorklet =
   | { type: 'bend'; ch: number; value: number }
   | { type: 'pressure'; ch: number; value: number }
   | { type: 'events'; list: FrameEvent[] }
+  | { type: 'param-events'; list: ParamEvent[] }
   | { type: 'stop' }
   | { type: 'panic' }
   | { type: 'bpm'; bpm: number }

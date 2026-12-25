@@ -3,11 +3,11 @@
 // come from the same timeline evaluator as live playback, already converted to frames; each block
 // gets its events at their exact offsets, as in the live worklet.
 
-import type { FrameEvent } from './protocol';
+import type { FrameEvent, ParamEvent } from './protocol';
 import { NUM_SYNTHS, StudioWasm } from './studio-wasm';
 
 export interface ExportChannel { values: number[]; maxVoices: number; userTables: (Float32Array | null)[]; }
-export type ToExportWorker = { type: 'render'; wasm: ArrayBuffer; sampleRate: number; frames: number; bpm: number; channels: ExportChannel[]; events: FrameEvent[] };
+export type ToExportWorker = { type: 'render'; wasm: ArrayBuffer; sampleRate: number; frames: number; bpm: number; channels: ExportChannel[]; events: FrameEvent[]; params: ParamEvent[] };
 export type FromExportWorker =
   | { type: 'progress'; done: number }
   | { type: 'done'; out: Float32Array[]; ms: number; skipped: number[] }
@@ -46,9 +46,10 @@ scope.onmessage = async (e) => {
     const L = x.studio_alloc(BLOCK * 4), R = x.studio_alloc(BLOCK * 4);
     const out = Array.from({ length: NUM_SYNTHS * 2 }, () => new Float32Array(m.frames));
     const ev = m.events;
-    let e = 0, lastPost = 0;
+    let e = 0, a = 0, lastPost = 0;
     for (let start = 0; start < m.frames; start += BLOCK) {
       const n = Math.min(BLOCK, m.frames - start);
+      while (a < m.params.length && m.params[a].frame < start + n) { const q = m.params[a++]; x.studio_set_param(q.ch, q.index, q.value); }
       while (e < ev.length && ev[e].frame < start + n) {
         const q = ev[e++], off = Math.max(0, Math.min(n - 1, q.frame - start));
         if (q.on) x.studio_note_on(q.ch, q.note, q.vel, off); else x.studio_note_off(q.ch, q.note, off);
