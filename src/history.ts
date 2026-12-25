@@ -1,19 +1,19 @@
-// Undo / redo. A snapshot is the project as JSON plus references to its user wavetables (immutable
+// Undo / redo. A snapshot is the project as JSON plus references to its user wavetables and samples (immutable
 // and large, so they are never copied). One drag, one wheel turn or one recording pass is one step.
 
-import { cleanProject, type Project, type UserTable } from './project';
+import { cleanProject, type Project, type UserSample, type UserTable } from './project';
 
-interface Snapshot { json: string; tables: (UserTable | null)[][]; current: number; }
+interface Snapshot { json: string; tables: (UserTable | null)[][]; samples: (UserSample | null)[]; current: number; }
 
 const LIMIT = 200, SAME_GESTURE_MS = 400;
 
 function take(p: Project): Snapshot {
   // the open pattern and the Pattern / Song switch are navigation, not edits
-  const json = JSON.stringify(p, (k, v: unknown) => (k === 'tables' ? undefined : v === p ? { ...p, current: 0, mode: 'pattern' } : v));
-  return { json, tables: p.synths.map((s) => s.tables), current: p.current };
+  const json = JSON.stringify(p, (k, v: unknown) => (k === 'tables' || k === 'sample' ? undefined : v === p ? { ...p, current: 0, mode: 'pattern' } : v));
+  return { json, tables: p.synths.map((s) => s.tables), samples: p.drums.map((d) => d.sample), current: p.current };
 }
 
-const same = (a: Snapshot, b: Snapshot) => a.json === b.json && a.tables.every((t, c) => t.every((x, o) => x === b.tables[c][o]));
+const same = (a: Snapshot, b: Snapshot) => a.json === b.json && a.tables.every((t, c) => t.every((x, o) => x === b.tables[c][o])) && a.samples.every((x, c) => x === b.samples[c]);
 
 export class History {
   private past: Snapshot[] = [];
@@ -67,6 +67,7 @@ export class History {
     this.lastGesture = -1; this.lastTag = '';
     const q = cleanProject(JSON.parse(target.json));
     q.synths.forEach((s, c) => { s.tables = target.tables[c]; });
+    q.drums.forEach((d, c) => { d.sample = target.samples[c]; });
     q.current = current;
     q.mode = p.mode;
     return q;

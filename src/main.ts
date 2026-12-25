@@ -107,7 +107,7 @@ function buildUi(app: App): void {
 
   const show = async (p: Project) => {
     app.project = p;
-    prepareDrums(e.ctx, p.kit, p.drums.map((d) => d.sound));
+    prepareDrums(e.ctx, p.kit, p.drums);
     await applySynths(app);
   };
   transport.onProjectLoaded = async (p) => {
@@ -148,7 +148,7 @@ function buildUi(app: App): void {
     const f = ev.dataTransfer?.files[0];
     if (!f) return;
     if (/\.json$/i.test(f.name)) void transport.loadJson(f);
-    else showError(L('Buraya .json proje bırakılabilir; .wav dosyasını Synth sekmesindeki Osc A veya B kutusuna bırak.', 'Drop a .json project here; drop a .wav on Osc A or B in the Synth tab.'));
+    else showError(L('Buraya .json proje bırakılabilir; ses dosyasını bir davul satırına, wavetable .wav dosyasını Synth sekmesindeki Osc A veya B kutusuna bırak.', 'Drop a .json project here, an audio file on a drum row, or a wavetable .wav on Osc A or B in the Synth tab.'));
   });
   const leave = () => { if (document.hidden) void app.saveNow(); };
   document.addEventListener('visibilitychange', leave);
@@ -163,7 +163,15 @@ function buildUi(app: App): void {
     if (tab === 'roll') roll.refresh();
   }));
 
-  e.onTick = (t) => { transport.setLoad(t.load, t.voices); rack.setAsleep(t.asleep); };
+  let overload = 0; // consecutive ticks (30 per second) above 90 % of the block budget
+  e.onTick = (t) => {
+    transport.setLoad(t.load, t.voices); rack.setAsleep(t.asleep);
+    overload = t.load > 0.9 ? overload + 1 : 0;
+    if (overload >= 30 && !e.lightMode) {
+      transport.setLight(true);
+      showError(L('Bilgisayar yetişemedi: Hafif mod açıldı. Dışa aktarma tam kalitede kalır.', 'This computer could not keep up: Light mode is on. Exports keep full quality.'));
+    }
+  };
   e.onScheduled = (k, when) => rack.flash(k, when);
 
   // playhead, meters, Song-mode follow

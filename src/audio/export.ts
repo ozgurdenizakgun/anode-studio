@@ -10,9 +10,9 @@ import { L } from '../../anode/web/src/ui/i18n';
 import { DRUM_NAMES, DrumPlayer, prepareDrums } from './drums';
 import type { ExportChannel, FromExportWorker, ToExportWorker } from './export-worker';
 import { buildMixer } from './mixer';
-import type { FrameEvent } from './protocol';
+import type { FrameEvent, ParamEvent } from './protocol';
 import { NUM_CHANNELS, NUM_SYNTHS, SYNTH_NAMES, audible, type Project } from '../project';
-import { buildTimeline } from '../timeline';
+import { AUTO_INTERVAL, automated, buildTimeline, cutoffAt } from '../timeline';
 
 export const EXPORT_RATE = 48000;
 const TAIL_SECONDS = 2.5;
@@ -20,12 +20,15 @@ const TAIL_SECONDS = 2.5;
 export interface ExportResult { blob: Blob; seconds: number; synthMs: number; mixMs: number; peak: number; }
 
 type Progress = (stage: string, done: number) => void;
-export interface ExportInput { project: Project; wasm: ArrayBuffer; values: number[][]; userTables: (Float32Array | null)[][]; }
+export interface ExportInput { project: Project; wasm: ArrayBuffer; values: number[][]; /** Index of the Cutoff parameter. */ cutoffIndex: number; userTables: (Float32Array | null)[][]; }
 
 /** Steps 1-2: every Anode channel as stereo Float32Arrays [bassL, bassR, chordsL, ...]. */
 async function renderSynths(x: ExportInput, frames: number, progress: Progress): Promise<{ out: Float32Array[]; ms: number }> {
   const p = x.project, stage = L('Anode kanalları render ediliyor', 'Rendering the Anode channels');
-  const events: FrameEvent[] = buildTimeline(p).notes.map((n) => ({ frame: Math.round(n.t * EXPORT_RATE), ch: n.ch, on: n.on, note: n.note, vel: n.vel }));
+  const tl = buildTimeline(p), params: ParamEvent[] = [], auto = p.synths.map((_, ch) => ch).filter((ch) => automated(p, ch));
+  if (auto.length > 0) for (let k = 0; k * AUTO_INTERVAL < tl.length; k++) for (const ch of auto)
+    params.push({ frame: Math.round(k * AUTO_INTERVAL * EXPORT_RATE), ch, index: x.cutoffIndex, value: cutoffAt(p, tl, ch, k * AUTO_INTERVAL, x.values[ch][x.cutoffIndex]) });
+  const events: FrameEvent[] = tl.notes.map((n) => ({ frame: Math.round(n.t * EXPORT_RATE), ch: n.ch, on: n.on, note: n.note, vel: n.vel }));
   progress(stage, 0);
   const channels: ExportChannel[] = p.synths.map((s, ch) => ({ values: x.values[ch], maxVoices: s.maxVoices, userTables: x.userTables[ch].map((t) => (t ? t.slice() : null)) }));
   return new Promise((resolve, reject) => {
@@ -37,7 +40,7 @@ async function renderSynths(x: ExportInput, frames: number, progress: Progress):
       else if (m.type === 'done') { worker.terminate(); resolve(m); }
       else { worker.terminate(); reject(new Error(m.message)); }
     };
-    const msg: ToExportWorker = { type: 'render', wasm: x.wasm.slice(0), sampleRate: EXPORT_RATE, frames, bpm: p.bpm, channels, events };
+    const msg: ToExportWorker = { type: 'render', wasm: x.wasm.slice(0), sampleRate: EXPORT_RATE, frames, bpm: p.bpm, channels, events, params };
     worker.postMessage(msg, [msg.wasm, ...channels.flatMap((c) => c.userTables.filter((t): t is Float32Array => t !== null).map((t) => t.buffer))]);
   });
 }
@@ -58,7 +61,8 @@ async function mixDown(p: Project, synths: Float32Array[], frames: number, only:
     src.connect(mixer.inputs[ch]);
     src.start(0);
   }
-  prepareDrums(off, p.kit, p.drums.map((d) => d.sound));
+  prepareDrums(off, p.kit, p.drums);
+  for (const d of tl.drums) if (d.ch === 0) mixer.duck(p, d.t, d.vel); // the stems dip like the mix
   const drums = new DrumPlayer(off);
   for (const d of tl.drums)
     // both hats are always played: a closed hat cuts the open hat off, in the stem as in the mix

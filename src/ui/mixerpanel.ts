@@ -37,11 +37,13 @@ export class MixerPanel implements View {
     const fb = mini('FB', 0, 0.85, 0.35, () => m().delayFeedback, (v) => { m().delayFeedback = v; app.changed(false); }, pct);
     const dr = mini('Dly', 0, 1, 0.6, () => m().delayReturn, (v) => { m().delayReturn = v; app.changed(false); }, pct);
     const rr = mini('Rev', 0, 1, 0.7, () => m().reverbReturn, (v) => { m().reverbReturn = v; app.changed(false); }, pct);
+    const sc = mini('SC rel', 0.05, 0.6, 0.18, () => m().duckRelease, (v) => { m().duckRelease = v; app.changed(false); }, (v) => `${Math.round(v * 1000)}`);
+    sc.el.title = L('Sidechain: kick\'ten sonra geri dönüş süresi (ms)', 'Sidechain: time to come back after a kick (ms)');
     const master = el('div', { class: 'strip master' }, el('h3', { text: 'MASTER' }), el('div', { class: 'fader-row' }, fader, this.masterMeter), db,
-      div, el('div', { class: 'sends' }, fb.el, dr.el, rr.el), el('span', { class: 'db', text: L('Limiter: yumuşak', 'Limiter: soft') }));
+      div, el('div', { class: 'sends' }, fb.el, dr.el, rr.el, sc.el), el('span', { class: 'db', text: L('Limiter: yumuşak', 'Limiter: soft') }));
     row.append(master);
-    this.masterRefresh = () => { fader.value = String(m().gain); db.textContent = `${dbText(m().gain)} dB`; div.value = String(m().delayDiv); fb.refresh(); dr.refresh(); rr.refresh(); };
-    root.append(row, el('p', { class: 'song-help', text: L('Sendler post-fader. Delay BPM\'e kilitli (geri besleme döngüsünde 4.2 kHz low-pass). Reverb: prosedürel 2.4 s impulse ile ConvolverNode. Master: yumuşak kompresör-limiter + soft clip.', 'Sends are post-fader. The delay is locked to the BPM (4.2 kHz low-pass in the feedback loop). Reverb: ConvolverNode with a procedural 2.4 s impulse. Master: soft compressor-limiter + soft clip.') }));
+    this.masterRefresh = () => { fader.value = String(m().gain); db.textContent = `${dbText(m().gain)} dB`; div.value = String(m().delayDiv); fb.refresh(); dr.refresh(); rr.refresh(); sc.refresh(); };
+    root.append(row, el('p', { class: 'song-help', text: L('SC (sidechain): kick her vurduğunda kanal bu kadar geri çekilir; kick sessizdeyken de çalışır. Sendler post-fader. Delay BPM\'e kilitli (geri besleme döngüsünde 4.2 kHz low-pass). Reverb: prosedürel 2.4 s impulse ile ConvolverNode. Master: yumuşak kompresör-limiter + soft clip.', 'SC (sidechain): each kick pushes the channel down by this much, even a muted kick. Sends are post-fader. The delay is locked to the BPM (4.2 kHz low-pass in the feedback loop). Reverb: ConvolverNode with a procedural 2.4 s impulse. Master: soft compressor-limiter + soft clip.') }));
     this.refresh();
   }
 
@@ -58,17 +60,20 @@ export class MixerPanel implements View {
     const pan = mini('Pan', -1, 1, 0, () => mx().pan, (v) => { mx().pan = v; app.changed(false); }, panText);
     const dly = mini('Dly', 0, 1, 0, () => mx().delay, (v) => { mx().delay = v; app.changed(false); }, pct);
     const rev = mini('Rev', 0, 1, 0, () => mx().reverb, (v) => { mx().reverb = v; app.changed(false); }, pct);
+    const kick = k === NUM_SYNTHS;
+    const duck = mini('SC', 0, 1, 0, () => mx().duck, (v) => { mx().duck = v; app.changed(false); }, pct);
+    duck.el.title = L('Sidechain: her kick bu kanalı ne kadar bastırsın', 'Sidechain: how far each kick pushes this channel down');
     const name = isSynth ? SYNTH_NAMES[k] : DRUM_NAMES[k - NUM_SYNTHS];
     const title = el('h3', { text: name, title: name });
     if (isSynth) title.addEventListener('click', () => app.select(k));
     const root = el('div', { class: `strip${isSynth ? ' synth' : ''}` }, title, el('div', { class: 'fader-row' }, fader, meter), db,
-      el('div', { class: 'msrow' }, mute, solo), pan.el, el('div', { class: 'sends' }, dly.el, rev.el));
+      el('div', { class: 'msrow' }, mute, solo), el('div', { class: 'sends' }, pan.el, ...(kick ? [] : [duck.el])), el('div', { class: 'sends' }, dly.el, rev.el));
     return {
       el: root, meter,
       refresh: () => {
         fader.value = String(mx().gain); db.textContent = `${dbText(mx().gain)} dB`;
         mute.setAttribute('aria-pressed', String(mx().mute)); solo.setAttribute('aria-pressed', String(mx().solo));
-        pan.refresh(); dly.refresh(); rev.refresh();
+        pan.refresh(); dly.refresh(); rev.refresh(); duck.refresh();
       },
     };
   }

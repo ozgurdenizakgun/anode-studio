@@ -1,9 +1,11 @@
-// Web Audio mixer for 9 channels (3 Anode synths + 6 drums): per channel fader -> pan -> mute,
-// post-fader Delay and Reverb sends, a BPM-synced feedback delay, a procedural-impulse convolution
+// Web Audio mixer for 9 channels (3 Anode synths + 6 drums): per channel fader -> pan -> mute
+// -> sidechain (every kick pushes the channel down by its `duck` amount), post-fader Delay and Reverb sends, a BPM-synced feedback delay, a procedural-impulse convolution
 // reverb and a soft master limiter. Built the same way on the live AudioContext and on the
 // OfflineAudioContext of the export, so the .wav matches what plays.
 
-import { audible, DELAY_DIVS, mixOf, NUM_CHANNELS, type Project } from '../project';
+import { audible, DELAY_DIVS, mixOf, NUM_CHANNELS, NUM_SYNTHS, type Project } from '../project';
+
+const KICK = NUM_SYNTHS; // mixer channel that drives the sidechain (muted or not: a ghost kick works too)
 
 export interface Mixer {
   /** Channel inputs in mixer order (synths 0-2, drums 3-8). */
@@ -12,12 +14,20 @@ export interface Mixer {
   readonly meters: AnalyserNode[];
   readonly master: AnalyserNode | null;
   update(p: Project, at?: number): void;
+  /** Sidechain: a kick of strength `vel` sounds at `when`. */
+  duck(p: Project, when: number, vel: number): void;
+  /** Forgets every scheduled dip (Stop). */
+  releaseDucks(): void;
 }
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1; };
 }
+
+/** RMS gain of the reverb for noise at full send and return. The raw noise burst had about 39
+    (+32 dB), which buried the dry sound at ordinary send levels. */
+const REVERB_GAIN = 1.6;
 
 /** Stereo impulse response: decorrelated noise, exponential decay, progressively darker tail. */
 export function impulse(ctx: BaseAudioContext, seconds = 2.4, decay = 2.6): AudioBuffer {
@@ -30,8 +40,12 @@ export function impulse(ctx: BaseAudioContext, seconds = 2.4, decay = 2.6): Audi
     for (let i = pre; i < n; i++) {
       const t = (i - pre) / sr, k = 0.08 + 0.85 * (t / seconds); // one-pole low-pass that darkens with time
       lp += (1 - k) * (r() - lp);
-      d[i] = lp * Math.pow(1 - t / seconds, decay) * 0.6;
+      d[i] = lp * Math.pow(1 - t / seconds, decay);
     }
+    let energy = 0;
+    for (let i = 0; i < n; i++) energy += d[i] * d[i];
+    const g = REVERB_GAIN / Math.sqrt(energy);
+    for (let i = 0; i < n; i++) d[i] *= g;
     b.copyToChannel(d, c);
   }
   return b;
@@ -74,14 +88,14 @@ export function buildMixer(ctx: BaseAudioContext, p: Project, live: boolean, raw
   conv.buffer = impulse(ctx);
   revIn.connect(conv).connect(revOut).connect(bus);
 
-  const inputs: GainNode[] = [], pans: StereoPannerNode[] = [], mutes: GainNode[] = [], dSends: GainNode[] = [], rSends: GainNode[] = [], meters: AnalyserNode[] = [];
+  const inputs: GainNode[] = [], pans: StereoPannerNode[] = [], mutes: GainNode[] = [], ducks: GainNode[] = [], dSends: GainNode[] = [], rSends: GainNode[] = [], meters: AnalyserNode[] = [];
   for (let k = 0; k < NUM_CHANNELS; k++) {
-    const fader = ctx.createGain(), pan = ctx.createStereoPanner(), mute = ctx.createGain(), ds = ctx.createGain(), rs = ctx.createGain();
+    const fader = ctx.createGain(), pan = ctx.createStereoPanner(), mute = ctx.createGain(), duck = ctx.createGain(), ds = ctx.createGain(), rs = ctx.createGain();
     fader.channelCountMode = 'explicit'; fader.channelCount = 2;
-    fader.connect(pan).connect(mute);
-    mute.connect(bus); mute.connect(ds).connect(delayIn); mute.connect(rs).connect(revIn);
-    if (live) { const a = ctx.createAnalyser(); a.fftSize = 512; mute.connect(a); meters.push(a); }
-    inputs.push(fader); pans.push(pan); mutes.push(mute); dSends.push(ds); rSends.push(rs);
+    fader.connect(pan).connect(mute).connect(duck);
+    duck.connect(bus); duck.connect(ds).connect(delayIn); duck.connect(rs).connect(revIn);
+    if (live) { const a = ctx.createAnalyser(); a.fftSize = 512; duck.connect(a); meters.push(a); }
+    inputs.push(fader); pans.push(pan); mutes.push(mute); ducks.push(duck); dSends.push(ds); rSends.push(rs);
   }
 
   const set = (param: AudioParam, v: number, at: number) => {
@@ -107,7 +121,17 @@ export function buildMixer(ctx: BaseAudioContext, p: Project, live: boolean, raw
     for (let k = 0; k < NUM_CHANNELS; k++) { const m = mixOf(p, k); inputs[k].gain.value = m.gain * m.gain; pans[k].pan.value = m.pan; mutes[k].gain.value = audible(p, k) ? 1 : 0; dSends[k].gain.value = m.delay; rSends[k].gain.value = m.reverb; }
     delay.delayTime.value = (DELAY_DIVS[p.master.delayDiv].beats * 60) / p.bpm;
   }
-  return { inputs, meters, master, update };
+  const duck = (q: Project, when: number, vel: number) => {
+    for (let k = 0; k < NUM_CHANNELS; k++) {
+      const depth = k === KICK ? 0 : mixOf(q, k).duck * vel;
+      if (depth <= 0) continue;
+      const g = ducks[k].gain;
+      g.setTargetAtTime(1 - depth, when, 0.004); // down within about 12 ms
+      g.setTargetAtTime(1, when + 0.04, q.master.duckRelease / 3); // 95 % back after the release time
+    }
+  };
+  const releaseDucks = () => { for (const d of ducks) { d.gain.cancelScheduledValues(ctx.currentTime); d.gain.setTargetAtTime(1, ctx.currentTime, 0.01); } };
+  return { inputs, meters, master, update, duck, releaseDucks };
 }
 
 /** Peak of an analyser's current window (0 ... 1+). */

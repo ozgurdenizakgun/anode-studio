@@ -11,6 +11,8 @@ import { midiFile } from '../midifile';
 import { STARTERS, cleanProject, emptyProject, type Project } from '../project';
 import { App, button, el, type View } from './app';
 
+const LIGHT_KEY = 'anode-studio-light';
+
 export class Transport implements View {
   private readonly app: App;
   private readonly playBtn: HTMLButtonElement;
@@ -31,6 +33,7 @@ export class Transport implements View {
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly recBtn: HTMLButtonElement;
+  private readonly lightBtn: HTMLButtonElement;
   private readonly name: HTMLInputElement;
 
   constructor(app: App, root: HTMLElement) {
@@ -55,6 +58,9 @@ export class Transport implements View {
     this.meter = el('canvas', { class: 'meter-h', width: '180', height: '24', title: 'Master peak' });
     this.load = el('span', { class: 'load', title: L('AudioWorklet blok süresi / blok bütçesi (yaklaşık; tarayıcı zamanlayıcı çözünürlüğüne bağlı)', 'AudioWorklet block time / block budget (approximate; depends on the browser\'s timer resolution)') });
 
+    this.lightBtn = button(L('Hafif', 'Light'), () => this.setLight(!app.engine.lightMode), { class: 'light-btn', 'aria-pressed': 'false', title: L('Hafif mod: çalarken oversampling kapalı, işlemci yükü düşer. Dışa aktarma tam kalitede kalır.', 'Light mode: no oversampling while playing, for a lower CPU load. Exports keep full quality.') });
+    try { if (localStorage.getItem(LIGHT_KEY) === '1') this.setLight(true); } catch { /* storage blocked */ }
+
     const format = el('select', { 'aria-label': L('Dışa aktarma biçimi', 'Export format') });
     format.append(new Option('WAV 16-bit', '16'), new Option('WAV 24-bit', '24'), new Option(L('Kanallar ayrı (ZIP, 24-bit)', 'Stems (ZIP, 24-bit)'), 'stems'), new Option('MIDI (.mid)', 'midi'));
     const exportBtn = button(L('Dışa aktar', 'Export'), () => void this.export(exportBtn, format.value), { class: 'export-btn' });
@@ -77,7 +83,7 @@ export class Transport implements View {
     root.append(logo, this.playBtn, this.recBtn, metro,
       el('div', { class: 'tgroup' }, ...this.modeBtns),
       el('div', { class: 'tgroup' }, el('label', {}, 'BPM', this.bpm), el('label', {}, 'Swing', this.swing, this.swingOut)),
-      this.pos, this.meter, this.load, el('span', { class: 'grow' }),
+      this.pos, this.meter, this.load, this.lightBtn, el('span', { class: 'grow' }),
       el('div', { class: 'tgroup' }, this.undoBtn, this.redoBtn), this.name,
       el('div', { class: 'tgroup' }, format, exportBtn), el('div', { class: 'tgroup' }, save, loadBtn, file), starters, panic, langButton(() => app.saveNow()), this.saveState);
     this.refresh();
@@ -87,6 +93,12 @@ export class Transport implements View {
     const e = this.app.engine;
     if (e.isPlaying) { e.stop(); this.record(false); } else e.play();
     this.refresh();
+  }
+
+  setLight(on: boolean): void {
+    this.app.engine.lightMode = on;
+    this.lightBtn.setAttribute('aria-pressed', String(on));
+    try { localStorage.setItem(LIGHT_KEY, on ? '1' : '0'); } catch { /* storage blocked */ }
   }
 
   /** Arms or ends live recording; arming starts playback. */
@@ -158,7 +170,7 @@ export class Transport implements View {
         this.saveState.textContent = 'MIDI ✓';
         return;
       }
-      const input: ExportInput = { project: p, wasm: await prefetchStudioWasm(), values: p.synths.map((s) => s.values ?? app.engine.meta.defaults), userTables: app.userTables };
+      const input: ExportInput = { project: p, wasm: await prefetchStudioWasm(), values: p.synths.map((s) => s.values ?? app.engine.meta.defaults), cutoffIndex: app.engine.index('flt_cutoff'), userTables: app.userTables };
       const progress = (stage: string, done: number) => { btn.textContent = `${stage} ${Math.round(done * 100)}%`; };
       if (format === 'stems') {
         const files = await renderStems(input, progress);

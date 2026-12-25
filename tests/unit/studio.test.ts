@@ -8,9 +8,10 @@ import { decodeTable, encodeTable } from '../../src/audio/tables';
 import { crc32, zip } from '../../src/audio/zip';
 import { History } from '../../src/history';
 import { midiFile } from '../../src/midifile';
-import { DELAY_DIVS, STARTERS, cleanProject, emptyProject } from '../../src/project';
+import { decodeSample, encodeSample } from '../../src/audio/samples';
+import { DELAY_DIVS, STARTERS, cleanProject, emptyPattern, emptyProject, resizeSong } from '../../src/project';
 import { Recorder, quantise } from '../../src/recorder';
-import { buildTimeline, stepDuration } from '../../src/timeline';
+import { automated, buildTimeline, cutoffAt, stepDuration } from '../../src/timeline';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
@@ -19,6 +20,11 @@ describe('project files', () => {
     const old = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/project-v1.0.0.json'), 'utf8'));
     const p = clone(cleanProject(old));
     for (const s of p.synths) { expect(s.tables).toEqual([null, null]); delete (s as Partial<typeof s>).tables; }
+    // newer fields start neutral: no sidechain, no automation, no samples
+    for (const m of [...p.synths, ...p.drums].map((c) => c.mix)) { expect(m.duck).toBe(0); delete (m as Partial<typeof m>).duck; }
+    for (const d of p.drums) { expect(d.sample).toBeNull(); delete (d as Partial<typeof d>).sample; }
+    expect(p.cutoff.flat().every((v) => v === 0)).toBe(true); delete (p as Partial<typeof p>).cutoff;
+    delete (p.master as Partial<typeof p.master>).duckRelease;
     expect(p).toEqual(old);
     expect(DELAY_DIVS[p.master.delayDiv].name).toBe('1/4');
   });
@@ -68,6 +74,58 @@ describe('drum library', () => {
   });
   it('every starter survives a round trip', () => {
     for (const s of STARTERS) { const p = s.make(); expect(cleanProject(clone(p)), s.name).toEqual(p); }
+  });
+});
+
+describe('longer songs', () => {
+  it('keep extra patterns, slots and automation through a round trip', () => {
+    const p = emptyProject();
+    for (let i = 8; i < 20; i++) p.patterns.push(emptyPattern(`P${i + 1}`, 32));
+    resizeSong(p, 64);
+    p.song[63] = 19; p.current = 19; p.cutoff[2][127] = -3; p.synths[0].mix.duck = 0.7;
+    expect(cleanProject(clone(p))).toEqual(p);
+    resizeSong(p, 16);
+    expect([p.song.length, p.cutoff[0].length]).toEqual([16, 32]);
+  });
+  it('are limited, and slots of missing patterns are emptied', () => {
+    const p = cleanProject({ format: 'anode-studio', patterns: new Array(500).fill({}), song: new Array(500).fill(31), cutoff: [[99, -99]] });
+    expect([p.patterns.length, p.song.length, p.cutoff[1].length]).toEqual([32, 96, 192]);
+    expect(p.cutoff[0].slice(0, 3)).toEqual([4, -6, 0]);
+    expect(cleanProject({ format: 'anode-studio', song: [8, 7] }).song.slice(0, 2)).toEqual([null, 7]);
+  });
+});
+
+describe('filter automation', () => {
+  it('runs in a straight line in octaves, jumps between slots, and only in Song mode', () => {
+    const p = emptyProject();
+    p.song[0] = 0; p.song[2] = 1; // slot 1 is empty and skipped
+    p.cutoff[1][0] = -2; p.cutoff[1][1] = 0; p.cutoff[1][4] = 1; p.cutoff[1][5] = 1;
+    expect(automated(p, 1)).toBe(false);
+    p.mode = 'song';
+    expect([automated(p, 0), automated(p, 1)]).toEqual([false, true]);
+    const tl = buildTimeline(p), bar = tl.length / 2, at = (t: number) => cutoffAt(p, tl, 1, t, 1000);
+    expect(at(0)).toBeCloseTo(250); expect(at(bar / 2)).toBeCloseTo(500); expect(at(bar * 0.9999)).toBeCloseTo(1000, 0);
+    expect(at(bar * 1.5)).toBeCloseTo(2000);
+    expect(cutoffAt(p, tl, 1, bar * 1.5, 15000)).toBe(20000);
+  });
+});
+
+describe('user samples', () => {
+  it('keep their sound within half a 16-bit step and are limited to 12 s', () => {
+    const mono = Float32Array.from({ length: 5000 }, (_, i) => Math.sin(i / 9) * 0.8), back = decodeSample(encodeSample('x', mono));
+    expect(back.length).toBe(5000);
+    expect(Math.max(...back.map((v, i) => Math.abs(v - mono[i])))).toBeLessThanOrEqual(0.5 / 32768 + 1e-7);
+    const long = encodeSample('long', new Float32Array(20 * 48000).fill(0.5));
+    expect(decodeSample(long).length).toBe(12 * 48000);
+    const p = emptyProject(); p.drums[4].sample = long;
+    expect(cleanProject(clone(p)).drums[4].sample).toEqual(long);
+    expect(cleanProject({ format: 'anode-studio', drums: [{ sample: { name: 'x', pcm: '<script>alert(1)</script>....' } }] }).drums[0].sample).toBeNull();
+  });
+  it('come back by reference when undone', () => {
+    const p = emptyProject(), h = new History(p), s = encodeSample('s', new Float32Array(100).fill(0.1));
+    p.drums[0].sample = s; h.record(p, '', 1000);
+    const a = h.undo(p)!; expect(a.drums[0].sample).toBeNull();
+    expect(h.redo(a)!.drums[0].sample).toBe(s);
   });
 });
 

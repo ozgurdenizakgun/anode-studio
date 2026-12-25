@@ -10,6 +10,8 @@
 // very same samples.
 
 import { LIVE_LIBRARY, LIVE_VARIANTS, room } from './live-drums';
+import type { UserSample } from '../project';
+import { SAMPLE_RATE, decodeSample } from './samples';
 
 export const DRUM_NAMES = ['Kick', 'Snare', 'Clap', 'Closed Hat', 'Open Hat', 'Rim / Perc'] as const;
 export const NUM_DRUMS = DRUM_NAMES.length;
@@ -418,19 +420,34 @@ function bufferFor(ctx: BaseAudioContext, ch: number, sound: number, kit: number
 }
 
 /** Warms the cache for the sounds a project uses (no audible effect). */
-export function prepareDrums(ctx: BaseAudioContext, kit: number, sounds: readonly number[]): void {
-  sounds.forEach((s, ch) => bufferFor(ctx, ch, s, kit, 0));
+export function prepareDrums(ctx: BaseAudioContext, kit: number, drums: readonly DrumVoiceSettings[]): void {
+  drums.forEach((d, ch) => { if (d.sample) sampleBuffer(ctx, d.sample); else bufferFor(ctx, ch, d.sound, kit, 0); });
   // the other takes of live sounds one by one, between frames (at most ~50 ms each)
-  const rest = sounds.flatMap((s, ch) => Array.from({ length: takesOf(ch, s) - 1 }, (_, k) => () => { bufferFor(ctx, ch, s, kit, k + 1); }));
+  const rest = drums.flatMap((d, ch) => (d.sample ? [] : Array.from({ length: takesOf(ch, d.sound) - 1 }, (_, k) => () => { bufferFor(ctx, ch, d.sound, kit, k + 1); })));
   const next = () => { rest.shift()?.(); if (rest.length > 0) setTimeout(next, 0); };
   if (rest.length > 0) setTimeout(next, 0);
 }
 
 export const takesOf = (ch: number, sound: number): number => LIBRARY[ch][sound]?.takes ?? 1;
 
-export interface DrumVoiceSettings { sound: number; pitch: number; decay: number; }
+/** A user sample plays as it is: no kit character, no normalising. */
+export interface DrumVoiceSettings { sound: number; pitch: number; decay: number; sample?: UserSample | null; }
 
-interface Voice { src: AudioBufferSourceNode; gain: GainNode; start: number; end: number; }
+const sampleBuffers = new WeakMap<BaseAudioContext, WeakMap<UserSample, AudioBuffer>>();
+function sampleBuffer(ctx: BaseAudioContext, s: UserSample): AudioBuffer {
+  let m = sampleBuffers.get(ctx);
+  if (m === undefined) { m = new WeakMap(); sampleBuffers.set(ctx, m); }
+  let b = m.get(s);
+  if (b === undefined) {
+    const x = decodeSample(s);
+    b = ctx.createBuffer(1, x.length, SAMPLE_RATE);
+    b.copyToChannel(x, 0);
+    m.set(s, b);
+  }
+  return b;
+}
+
+interface Voice { src: AudioBufferSourceNode; gain: GainNode; start: number; end: number; ch: number; sample: boolean; }
 
 /** Plays drum hits at exact AudioContext times (AudioBufferSourceNode.start(when)). The same class
     drives the live context and the OfflineAudioContext of the .wav export. */
@@ -443,7 +460,7 @@ export class DrumPlayer {
 
   play(dest: AudioNode, when: number, ch: number, kit: number, s: DrumVoiceSettings, vel: number, take = 0): void {
     const ctx = this.ctx;
-    const buf = bufferFor(ctx, ch, s.sound, kit, take % takesOf(ch, s.sound));
+    const buf = s.sample ? sampleBuffer(ctx, s.sample) : bufferFor(ctx, ch, s.sound, kit, take % takesOf(ch, s.sound));
     const rate = Math.pow(2, s.pitch / 12);
     const natural = buf.duration / rate;
     const decay = Math.max(0.05, Math.min(1, s.decay));
@@ -478,9 +495,17 @@ export class DrumPlayer {
       this.openHats = this.openHats.filter((o) => o.end > when);
     }
 
+    // a user sample (often a loop or a vocal) is cut off by the next hit of its own channel
+    for (const o of this.voices) if (o.sample && o.ch === ch && o.start < when && o.end > when) {
+      o.gain.gain.cancelScheduledValues(when);
+      o.gain.gain.setTargetAtTime(0, when, 0.004);
+      try { o.src.stop(when + 0.04); } catch { /* already stopped */ }
+      o.end = when + 0.04;
+    }
+
     src.start(when);
     src.stop(end + 0.01);
-    const voice = { src, gain, start: when, end };
+    const voice = { src, gain, start: when, end, ch, sample: !!s.sample };
     if (ch === OH_INDEX) this.openHats.push(voice);
     this.voices.push(voice);
     if (this.voices.length > 64) {
