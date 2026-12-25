@@ -19,6 +19,10 @@ function rng(seed: number): () => number {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1; };
 }
 
+/** RMS gain of the reverb for noise at full send and return. The raw noise burst had about 39
+    (+32 dB), which buried the dry sound at ordinary send levels. */
+const REVERB_GAIN = 1.6;
+
 /** Stereo impulse response: decorrelated noise, exponential decay, progressively darker tail. */
 export function impulse(ctx: BaseAudioContext, seconds = 2.4, decay = 2.6): AudioBuffer {
   const sr = ctx.sampleRate, n = Math.round(seconds * sr);
@@ -30,8 +34,12 @@ export function impulse(ctx: BaseAudioContext, seconds = 2.4, decay = 2.6): Audi
     for (let i = pre; i < n; i++) {
       const t = (i - pre) / sr, k = 0.08 + 0.85 * (t / seconds); // one-pole low-pass that darkens with time
       lp += (1 - k) * (r() - lp);
-      d[i] = lp * Math.pow(1 - t / seconds, decay) * 0.6;
+      d[i] = lp * Math.pow(1 - t / seconds, decay);
     }
+    let energy = 0;
+    for (let i = 0; i < n; i++) energy += d[i] * d[i];
+    const g = REVERB_GAIN / Math.sqrt(energy);
+    for (let i = 0; i < n; i++) d[i] *= g;
     b.copyToChannel(d, c);
   }
   return b;
